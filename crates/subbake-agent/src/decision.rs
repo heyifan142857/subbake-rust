@@ -3374,6 +3374,16 @@ mod tests {
         let response = engine.run_line("change files", &mut backend).expect("run");
         assert!(response.contains("Choose an action below"));
         assert!(!root.join("new.txt").exists());
+        let review = engine.approval_review().expect("review");
+        assert!(
+            review
+                .as_ref()
+                .is_some_and(|r| r.patches[0].contains("+changed"))
+        );
+        std::fs::write(root.join("old.txt"), "stale").expect("external change");
+        assert_ne!(engine.approval_review().expect("review"), review);
+        std::fs::write(root.join("old.txt"), "old\n").expect("restore");
+        assert_eq!(engine.approval_review().expect("review"), review);
         engine.approve_plan().expect("approve");
         assert!(root.join("new.txt").exists());
         assert_eq!(

@@ -960,6 +960,70 @@ fn approval_operation(tool_name: &str, arguments: &serde_json::Value) -> String 
     })
 }
 
+/// A read-only snapshot of the plan shown to the desktop user.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApprovalReview {
+    pub prompt: ApprovalPrompt,
+    pub patches: Vec<String>,
+    files: Vec<(PathBuf, crate::guard::FileState)>,
+}
+impl AgentEngine {
+    pub fn approval_review(&self) -> AgentResult<Option<ApprovalReview>> {
+        let Some(prompt) = self.pending_approval_prompt() else {
+            return Ok(None);
+        };
+        let mut review = ApprovalReview {
+            prompt,
+            patches: Vec::new(),
+            files: Vec::new(),
+        };
+        if let Some(session) = &self.session {
+            let calls = session
+                .pending_plan
+                .iter()
+                .flat_map(|p| p.tool_calls.iter().map(|c| (&c.tool_name, &c.arguments)))
+                .chain(
+                    session
+                        .pending_command_approval
+                        .iter()
+                        .map(|p| (&p.tool_call.tool_name, &p.tool_call.arguments)),
+                );
+            for (name, args) in calls {
+                let mut paths = Vec::new();
+                if name == "apply_patch"
+                    && let Some(patch) = args["patch"].as_str()
+                {
+                    review.patches.push(patch.to_owned());
+                    for line in patch.lines() {
+                        for prefix in ["*** Update File: ", "*** Add File: ", "*** Delete File: "] {
+                            if let Some(path) = line.strip_prefix(prefix) {
+                                paths.push(path.trim())
+                            }
+                        }
+                    }
+                }
+                if name != "delete_external_path" {
+                    for key in ["path", "from", "to", "input", "output", "output_path"] {
+                        if let Some(path) = args[key].as_str() {
+                            paths.push(path)
+                        }
+                    }
+                }
+                if let Some(outputs) = args["outputs"].as_object() {
+                    paths.extend(outputs.values().filter_map(|v| v.as_str()));
+                }
+                for path in paths {
+                    let resolved = self.guard.resolve_path(std::path::Path::new(path))?;
+                    if !resolved.is_dir() {
+                        let state = self.guard.file_state(&resolved)?;
+                        review.files.push((resolved, state));
+                    }
+                }
+            }
+        }
+        Ok(Some(review))
+    }
+}
 #[cfg(test)]
 mod error_persistence_tests {
     use super::{AgentEngine, CommandDecision, is_known_slash_command};

@@ -37,7 +37,7 @@ pub struct Workspace {
     editor: Option<Editor>,
     options: bool,
     agent: bool,
-    review: bool,
+    chat: agent::Chat,
 }
 
 impl Workspace {
@@ -65,7 +65,7 @@ impl Workspace {
                 editor: None,
                 options: false,
                 agent: false,
-                review: false,
+                chat: agent::Chat::new(cx),
             };
             view.run(Command::Load, cx);
             view
@@ -74,6 +74,14 @@ impl Workspace {
         window.on_window_should_close(cx, move |_, cx| {
             weak.update(cx, |view, cx| {
                 view.persist();
+                if let Some(cancel) = &view.chat.cancel {
+                    cancel.cancel();
+                    view.closing = true;
+                    if let Some(active) = &mut view.active {
+                        active.cancel()
+                    }
+                    return false;
+                }
                 let Some(active) = &mut view.active else {
                     return true;
                 };
@@ -88,7 +96,7 @@ impl Workspace {
     }
 
     fn idle(&self) -> bool {
-        !self.picking && self.active.is_none()
+        !self.picking && self.active.is_none() && self.chat.cancel.is_none()
     }
 
     fn run(&mut self, command: Command, cx: &mut Context<Self>) {
@@ -145,7 +153,7 @@ impl Workspace {
                     if episode {
                         view.end_job(cx);
                     }
-                    if view.closing {
+                    if view.closing && view.chat.cancel.is_none() {
                         cx.quit();
                         return;
                     }
@@ -164,9 +172,13 @@ impl Workspace {
     fn finish(&mut self, outcome: Outcome, loading: bool, cx: &mut Context<Self>) {
         let session = &mut self.session;
         match outcome {
-            Outcome::Series(series) => self.attach(series, cx),
+            Outcome::Series(series) => {
+                self.chat = agent::Chat::new(cx);
+                self.attach(series, cx)
+            }
             Outcome::Episode(path, result) => self.record(path, result, cx),
             Outcome::Opened(doc) => {
+                self.chat = agent::Chat::new(cx);
                 self.series = None;
                 self.preview_id += 1;
                 self.queue_view = false;

@@ -49,7 +49,7 @@ impl Workspace {
             cx.notify()
         }
     }
-    fn preview_episode(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn preview_episode(&mut self, cx: &mut Context<Self>) {
         self.preview_id += 1;
         let id = self.preview_id;
         self.session.document = None;
@@ -127,7 +127,7 @@ impl Workspace {
         self.pump(cx);
         cx.notify();
     }
-    fn pump(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn pump(&mut self, cx: &mut Context<Self>) {
         if !self.idle() || self.closing {
             return;
         }
