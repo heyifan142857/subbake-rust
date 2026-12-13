@@ -1,20 +1,21 @@
 use std::path::PathBuf;
 
-use subbake_core::QualityGate;
+use subbake_app::QualityGate;
 
 mod transcription;
 mod translation;
 
-#[cfg(test)]
-use subbake_adapters::TranscriptionFormat;
-use subbake_adapters::{
-    ApiFormat, BackendConfig, ConfigurationResolver, MemoryAction, ResolveRequest,
-    ResolvedSettings, RuntimeAction, SettingsOverrides, TranscriptionSettings, WhisperAction,
-    WhisperBuildVariant, apply_whisper_configuration, default_whisper_binary_path_for,
-    default_whisper_models_dir_for,
-};
 #[cfg(feature = "agent")]
 use subbake_agent::{AgentAction, AgentActionKind};
+#[cfg(test)]
+use subbake_app::transcription::TranscriptionFormat;
+use subbake_app::{
+    configuration::{
+        ApiFormat, BackendConfig, ResolveRequest, ResolvedSettings, SettingsOverrides,
+    },
+    management::{MemoryAction, RuntimeAction},
+    transcription::{TranscriptionSettings, WhisperAction, WhisperBuildVariant},
+};
 
 use crate::{CliError, CliResult};
 use transcription::{TranscriptionOptionGroup, TranscriptionOptionSurface};
@@ -559,7 +560,10 @@ fn parse_file_translation_args(
         translation_options.into_overrides(),
     )?;
     if command_name == "pipeline" {
-        apply_whisper_configuration(transcription_options.settings_mut(), &resolved.settings);
+        subbake_app::transcription::apply_whisper_configuration(
+            transcription_options.settings_mut(),
+            &resolved.settings,
+        );
     }
     parsed.transcription_settings = transcription_options.into_settings();
     parsed.settings = resolved.settings;
@@ -676,15 +680,14 @@ fn resolve_settings(
     explicit_path: Option<PathBuf>,
     profile: Option<String>,
     cli_overrides: SettingsOverrides,
-) -> CliResult<subbake_adapters::ResolvedConfiguration> {
-    ConfigurationResolver
-        .resolve(ResolveRequest {
-            explicit_path,
-            profile,
-            cli_overrides,
-            ..ResolveRequest::default()
-        })
-        .map_err(CliError::from)
+) -> CliResult<subbake_app::configuration::ResolvedConfiguration> {
+    subbake_app::configuration::resolve(ResolveRequest {
+        explicit_path,
+        profile,
+        cli_overrides,
+        ..ResolveRequest::default()
+    })
+    .map_err(CliError::from)
 }
 
 fn parse_quality_gate(value: &str, flag: &str) -> CliResult<QualityGate> {
@@ -758,7 +761,10 @@ pub fn parse_transcribe_args(args: &[String]) -> CliResult<TranscribeArgs> {
     }
 
     let resolved = resolve_settings(explicit_config, explicit_profile, overrides)?;
-    apply_whisper_configuration(transcription_options.settings_mut(), &resolved.settings);
+    subbake_app::transcription::apply_whisper_configuration(
+        transcription_options.settings_mut(),
+        &resolved.settings,
+    );
     parsed.settings = transcription_options.into_settings();
     Ok(parsed)
 }
@@ -950,32 +956,9 @@ pub fn parse_whisper_args(args: &[String]) -> CliResult<WhisperArgs> {
     }
 
     let resolved = resolve_settings(explicit_config, explicit_profile, overrides)?;
-    if parsed.binary_path.is_none() {
-        parsed.binary_path = Some(
-            resolved
-                .settings
-                .storage
-                .whisper_binary_path
-                .clone()
-                .unwrap_or_else(|| {
-                    default_whisper_binary_path_for(
-                        resolved.settings.storage.runtime_dir.as_deref(),
-                    )
-                }),
-        );
-    }
-    if parsed.models_dir.is_none() {
-        parsed.models_dir = Some(
-            resolved
-                .settings
-                .storage
-                .whisper_models_dir
-                .clone()
-                .unwrap_or_else(|| {
-                    default_whisper_models_dir_for(resolved.settings.storage.runtime_dir.as_deref())
-                }),
-        );
-    }
+    let (binary, models) = subbake_app::transcription::whisper_paths(&resolved.settings);
+    parsed.binary_path.get_or_insert(binary);
+    parsed.models_dir.get_or_insert(models);
     Ok(parsed)
 }
 
@@ -1194,7 +1177,7 @@ mod tests {
         let _ = std::fs::remove_file(config);
         assert_eq!(
             parsed.settings.translation.review_policy,
-            subbake_core::ReviewPolicy::Full
+            subbake_app::configuration::ReviewPolicy::Full
         );
         assert!(!parsed.settings.translation.online_terminology);
         assert_eq!(parsed.settings.translation.translation_concurrency, 3);
@@ -1232,11 +1215,11 @@ mod tests {
         let _ = std::fs::remove_file(config);
         assert_eq!(
             parsed.settings.translation.mode,
-            subbake_core::TranslationMode::Cinema
+            subbake_app::configuration::TranslationMode::Cinema
         );
         assert_eq!(
             parsed.settings.translation.review_policy,
-            subbake_core::ReviewPolicy::Full
+            subbake_app::configuration::ReviewPolicy::Full
         );
     }
 
@@ -1254,7 +1237,7 @@ mod tests {
         let _ = std::fs::remove_file(config);
         assert_eq!(
             parsed.settings.translation.ocr_correction,
-            subbake_core::OcrCorrectionMode::Deterministic
+            subbake_app::configuration::OcrCorrectionMode::Deterministic
         );
     }
 
@@ -1529,7 +1512,7 @@ mod tests {
         assert!(parsed.json);
         assert_eq!(
             parsed.settings.translation.review_policy,
-            subbake_core::ReviewPolicy::Off
+            subbake_app::configuration::ReviewPolicy::Off
         );
         assert_eq!(parsed.transcription_settings.model.as_deref(), Some("base"));
         assert_eq!(
@@ -1689,7 +1672,7 @@ mod tests {
         assert_eq!(defaults.settings.language.as_deref(), Some("en"));
         assert_eq!(
             defaults.settings.segmentation,
-            Some(subbake_core::transcription::Segmentation::Segment)
+            Some(subbake_app::transcription::Segmentation::Segment)
         );
         let mut profile = base.clone();
         profile.extend(["--profile".to_owned(), "japanese".to_owned()]);
@@ -1713,7 +1696,7 @@ mod tests {
         assert_eq!(call.settings.language.as_deref(), Some("Auto"));
         assert_eq!(
             call.settings.segmentation,
-            Some(subbake_core::transcription::Segmentation::Segment)
+            Some(subbake_app::transcription::Segmentation::Segment)
         );
         assert!(!call.settings.use_cache && !call.settings.resume);
         let mut pipeline = base;
@@ -1730,7 +1713,7 @@ mod tests {
         );
         assert_eq!(
             parsed.transcription_settings.segmentation,
-            Some(subbake_core::transcription::Segmentation::Smart)
+            Some(subbake_app::transcription::Segmentation::Smart)
         );
         let _ = std::fs::remove_file(config);
     }

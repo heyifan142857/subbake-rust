@@ -1,0 +1,262 @@
+//! One channel per job. Intermediate snapshots may be replaced, the final result cannot.
+use crate::state::{Configuration, Document};
+use async_channel::{Receiver, Sender};
+use std::path::PathBuf;
+use std::sync::Arc;
+use subbake_app::{
+    AppError, AppResult, CancellationToken, ProgressEvent, ProgressSink, QualityGate, TaskContext,
+    configuration::{self, ResolvedSettings, SettingsEdit},
+    inspection::{inspect_subtitle, is_supported_subtitle_path},
+    management::{ProviderCheckRequest, check_provider},
+    translation::{TranslationRequest, TranslationResult, translate},
+};
+
+pub enum Command {
+    Load,
+    Open(PathBuf),
+    Translate(Box<TranslationRequest>),
+    Save(PathBuf, Box<SettingsEdit>),
+    Test(Box<ResolvedSettings>),
+}
+
+pub enum Outcome {
+    Config(Box<Configuration>),
+    Opened(Box<Document>),
+    Confirm(Box<TranslationRequest>),
+    Translated(Box<TranslationResult>),
+    Connected(String),
+}
+
+impl Command {
+    fn label(&self) -> &'static str {
+        match self {
+            Self::Load => "正在读取配置",
+            Self::Open(_) => "正在读取并检查字幕",
+            Self::Translate(_) => "正在翻译",
+            Self::Save(..) => "正在保存配置",
+            Self::Test(_) => "正在测试连接",
+        }
+    }
+
+    fn execute(self, cx: &TaskContext) -> AppResult<Outcome> {
+        cx.cancellation.check()?;
+        match self {
+            Self::Load => {
+                let path = configuration::config_path()?;
+                let file = configuration::load(&path)?;
+                Ok(Outcome::Config(Box::new(Configuration::new(path, file))))
+            }
+            Self::Save(path, change) => {
+                let file = configuration::save(&path, *change)?;
+                Ok(Outcome::Config(Box::new(Configuration::new(path, file))))
+            }
+            Self::Open(path) => {
+                if !is_supported_subtitle_path(&path) || !path.is_file() {
+                    return Err(AppError::invalid_input(
+                        "请选择单个 SRT、VTT、ASS、SSA、TTML、DFXP 或 TXT 文件",
+                    ));
+                }
+                let input = inspect_subtitle(&path)?;
+                cx.cancellation.check()?;
+                Ok(Outcome::Opened(Box::new(Document {
+                    input,
+                    destination: None,
+                    result: None,
+                })))
+            }
+            Self::Translate(request) => {
+                if let Some(path) = &request.output_path
+                    && !request.settings.translation.dry_run
+                    && path.try_exists()?
+                {
+                    if path.canonicalize()? == request.input_path.canonicalize()? {
+                        return Err(AppError::invalid_input("输出文件不能是原始字幕"));
+                    }
+                    if !request.overwrite {
+                        return Ok(Outcome::Confirm(request));
+                    }
+                }
+                Ok(Outcome::Translated(Box::new(translate(
+                    *request,
+                    QualityGate::Never,
+                    cx,
+                )?)))
+            }
+            Self::Test(settings) => {
+                let outcome = check_provider(
+                    ProviderCheckRequest {
+                        config: settings.backend_config(),
+                    },
+                    cx,
+                )?;
+                Ok(Outcome::Connected(format!(
+                    "连接成功 · {} / {}",
+                    outcome.provider, outcome.model
+                )))
+            }
+        }
+    }
+}
+
+pub struct Active {
+    pub id: u64,
+    pub label: &'static str,
+    token: CancellationToken,
+    pub cancelling: bool,
+    pub progress: Option<ProgressEvent>,
+}
+
+impl Active {
+    pub fn start(id: u64, command: Command) -> std::io::Result<(Self, Receiver<Update>)> {
+        let token = CancellationToken::default();
+        let label = command.label();
+        let (tx, rx) = async_channel::bounded(1);
+        // Capture the guard before dispatch so immediate cancellation is observed.
+        let context = TaskContext {
+            cancellation: token.guard(),
+            progress: Arc::new(Progress(tx.clone())),
+        };
+        std::thread::Builder::new()
+            .name(format!("subbake-{id}"))
+            .spawn(move || {
+                let result = command.execute(&context);
+                let _ = tx.force_send(Update::Finished(result));
+            })?;
+        Ok((
+            Self {
+                id,
+                label,
+                token,
+                cancelling: false,
+                progress: None,
+            },
+            rx,
+        ))
+    }
+
+    pub fn cancel(&mut self) {
+        self.cancelling = true;
+        self.token.cancel();
+    }
+}
+
+impl Drop for Active {
+    fn drop(&mut self) {
+        self.token.cancel();
+    }
+}
+
+pub enum Update {
+    Progress(ProgressEvent),
+    Finished(AppResult<Outcome>),
+}
+
+struct Progress(Sender<Update>);
+impl ProgressSink for Progress {
+    fn emit(&self, event: ProgressEvent) {
+        let _ = self.0.force_send(Update::Progress(event));
+    }
+}
+
+pub fn message(error: &AppError) -> String {
+    // Raw TOML diagnostics and remote response bodies can contain credentials.
+    match error {
+        AppError::ConfigurationFile { path, .. } => {
+            format!("配置文件有误，请检查 {}", path.display())
+        }
+        AppError::Authentication { .. } => "认证失败，请检查 API 密钥环境变量".into(),
+        AppError::ServiceRejected { status, .. } => {
+            format!("服务拒绝请求 · HTTP {}", status.unwrap_or_default())
+        }
+        AppError::Transport { .. } => "连接失败，请检查服务地址和网络".into(),
+        AppError::Timeout { .. } => "请求超时".into(),
+        AppError::RateLimited { .. } => "服务限流，请稍后再试".into(),
+        _ => error.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use subbake_app::translation::RuntimeReusePolicy;
+
+    #[test]
+    fn worker_delivers_the_latest_progress_then_a_definitive_result() {
+        let temp = tempfile::tempdir().expect("temp");
+        let input = temp.path().join("test.txt");
+        let output = temp.path().join("out.txt");
+        fs::write(&input, "hello").expect("input");
+        fs::write(&output, "keep me").expect("output");
+        let request = TranslationRequest {
+            input_path: input.clone(),
+            output_path: Some(output.clone()),
+            output_language_tag: None,
+            overwrite: false,
+            runtime_reuse: RuntimeReusePolicy::Configured,
+            settings: ResolvedSettings::default(),
+        };
+        let task = TaskContext::default();
+        let Ok(Outcome::Confirm(mut pending)) =
+            Command::Translate(Box::new(request)).execute(&task)
+        else {
+            panic!("expected confirmation")
+        };
+        assert_eq!(fs::read_to_string(&output).expect("before"), "keep me");
+        pending.overwrite = true;
+        let mut same = pending.clone();
+        same.output_path = Some(input);
+        assert!(Command::Translate(same).execute(&task).is_err());
+        let (active, updates) = Active::start(7, Command::Translate(pending)).expect("spawn");
+        assert_eq!(active.id, 7);
+        let result = loop {
+            if let Update::Finished(result) = updates.recv_blocking().expect("worker event") {
+                break result;
+            }
+        };
+        assert!(matches!(result, Ok(Outcome::Translated(_))));
+        assert!(
+            fs::read_to_string(output)
+                .expect("translated")
+                .contains("[MOCK-ZH-HANS]")
+        );
+    }
+
+    #[test]
+    fn provider_errors_never_echo_response_text() {
+        let secret = "secret-canary";
+        for error in [
+            AppError::Timeout {
+                message: secret.into(),
+            },
+            AppError::Transport {
+                message: secret.into(),
+            },
+            AppError::Authentication {
+                message: secret.into(),
+            },
+            AppError::ServiceRejected {
+                service: "test",
+                status: Some(400),
+                message: secret.into(),
+            },
+        ] {
+            assert!(!message(&error).contains(secret));
+        }
+    }
+
+    #[test]
+    fn large_file_inspection_is_independent_of_configuration() {
+        let temp = tempfile::tempdir().expect("temp");
+        let path = temp.path().join("many.txt");
+        fs::write(&path, "a short line\n".repeat(10_000)).expect("input");
+        let Ok(Outcome::Opened(doc)) = Command::Open(path).execute(&TaskContext::default()) else {
+            panic!("open")
+        };
+        assert_eq!(doc.input.document.segments.len(), 10_000);
+        let bad = temp.path().join("bad.toml");
+        fs::write(&bad, "api_key = 'secret-canary' invalid").expect("config");
+        let error = configuration::load(&bad).expect_err("invalid");
+        assert!(!message(&error).contains("secret-canary"));
+    }
+}

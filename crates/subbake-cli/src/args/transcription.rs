@@ -1,4 +1,4 @@
-use subbake_adapters::{TranscriptionFormat, TranscriptionSettings};
+use subbake_app::transcription::{TranscriptionFormat, TranscriptionSettings};
 
 use super::{required_path, required_value};
 use crate::{CliError, CliResult};
@@ -51,7 +51,7 @@ impl TranscriptionOptionGroup {
             | (TranscriptionOptionSurface::Pipeline, "--transcribe-segmentation") => {
                 let value = required_value(args, index, option)?;
                 settings.segmentation = Some(
-                    subbake_core::transcription::Segmentation::parse(&value)
+                    subbake_app::transcription::Segmentation::parse(&value)
                         .ok_or_else(|| CliError::usage("segmentation must be smart or segment"))?,
                 );
             }

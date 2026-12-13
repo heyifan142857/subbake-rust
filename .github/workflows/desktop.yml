@@ -1,0 +1,47 @@
+name: Desktop
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install native development and test packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config cmake libfontconfig1-dev libfreetype-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-dev \
+            libx11-xcb-dev libxcb1-dev libvulkan1 mesa-vulkan-drivers \
+            xvfb xauth xdotool weston fonts-noto-cjk
+      - name: Select the desktop toolchain
+        run: |
+          rustup show active-toolchain
+          rustc --version
+      - name: Check format and lints
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+      - name: Build and test
+        run: |
+          cargo build --locked
+          cargo test --locked
+      - name: Translate with the built-in mock on X11
+        run: xvfb-run -a -s "-screen 0 1280x900x24" bash ../scripts/ci/desktop_smoke.sh
+      - name: Translate with the built-in mock on Wayland
+        run: xvfb-run -a -s "-screen 0 1280x900x24" bash ../scripts/ci/desktop_smoke.sh wayland

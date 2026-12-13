@@ -51,10 +51,18 @@ impl Debug for ConfigFieldUpdate {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct PreparedConfigUpdate {
     config: ConfigFile,
     content: String,
+}
+
+impl Debug for PreparedConfigUpdate {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("PreparedConfigUpdate")
+            .finish_non_exhaustive()
+    }
 }
 
 impl PreparedConfigUpdate {
@@ -72,6 +80,42 @@ pub fn prepare_config_update(
     target: &ConfigEditTarget,
     updates: &[ConfigFieldUpdate],
 ) -> AdapterResult<PreparedConfigUpdate> {
+    let section = match target {
+        ConfigEditTarget::Defaults => ConfigSection::Defaults,
+        ConfigEditTarget::Profile(name) => ConfigSection::Profile(name.clone()),
+    };
+    prepare_config_sections(path, &[(section, updates)])
+}
+
+/// Multiple sections are validated and committed together, so a new default
+/// profile can refer to a backend defined in the very same edit.
+pub enum ConfigSection {
+    Defaults,
+    Profile(String),
+    Backend(String),
+    Root,
+}
+
+/// Settings editors accept service locations, never credentials in URLs.
+pub fn validate_backend_url(value: &str) -> bool {
+    reqwest::Url::parse(value).is_ok_and(|url| {
+        matches!(url.scheme(), "http" | "https")
+            && url.has_host()
+            && url.username().is_empty()
+            && url.password().is_none()
+            && !url.query_pairs().any(|(name, _)| {
+                matches!(
+                    name.to_ascii_lowercase().as_str(),
+                    "api_key" | "api-key" | "key" | "token" | "access_token"
+                )
+            })
+    })
+}
+
+pub fn prepare_config_sections(
+    path: &Path,
+    changes: &[(ConfigSection, &[ConfigFieldUpdate])],
+) -> AdapterResult<PreparedConfigUpdate> {
     let content = if path.exists() {
         fs::read_to_string(path).map_err(|source| {
             AdapterError::external_io("read configuration", Some(path.to_path_buf()), source)
@@ -87,15 +131,18 @@ pub fn prepare_config_update(
                 source: ConfigError::invalid(error.to_string()),
             })?;
 
-    for update in updates {
-        let mut full_path = match target {
-            ConfigEditTarget::Defaults => vec!["defaults".to_owned()],
-            ConfigEditTarget::Profile(name) => {
-                vec!["profiles".to_owned(), name.clone()]
-            }
+    for (section, updates) in changes {
+        let prefix = match section {
+            ConfigSection::Defaults => vec!["defaults".to_owned()],
+            ConfigSection::Profile(name) => vec!["profiles".to_owned(), name.clone()],
+            ConfigSection::Backend(name) => vec!["backends".to_owned(), name.clone()],
+            ConfigSection::Root => Vec::new(),
         };
-        full_path.extend(update.path.iter().map(|part| (*part).to_owned()));
-        apply_update(&mut document, &full_path, update.value.as_ref())?;
+        for update in *updates {
+            let mut full_path = prefix.clone();
+            full_path.extend(update.path.iter().map(|part| (*part).to_owned()));
+            apply_update(&mut document, &full_path, update.value.as_ref())?;
+        }
     }
 
     let rendered = document.to_string();

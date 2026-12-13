@@ -3,7 +3,7 @@ use std::io;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-use subbake_core::{CancellationGuard, CancellationToken};
+use subbake_app::{CancellationGuard, CancellationToken};
 
 static NEXT_REGISTRATION: AtomicU64 = AtomicU64::new(1);
 static ACTIVE_TOKENS: OnceLock<Mutex<BTreeMap<u64, CancellationToken>>> = OnceLock::new();
@@ -40,8 +40,11 @@ impl CliCancellation {
         })
     }
 
-    pub(crate) fn guard(&self) -> &CancellationGuard {
-        &self.guard
+    pub(crate) fn context(&self) -> subbake_app::TaskContext {
+        subbake_app::TaskContext {
+            cancellation: self.guard.clone(),
+            progress: std::sync::Arc::new(crate::progress::CliProgress::new()),
+        }
     }
 }
 

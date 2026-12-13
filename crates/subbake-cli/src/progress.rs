@@ -2,7 +2,7 @@ use std::io::{self, IsTerminal, Write};
 use std::sync::Mutex;
 use std::time::Instant;
 
-use subbake_core::{ProgressEvent, ProgressSink, ProgressUnit, TaskState};
+use subbake_app::{ProgressEvent, ProgressSink, ProgressUnit, TaskState};
 
 const DOWNLOAD_BAR_WIDTH: usize = 20;
 
@@ -163,7 +163,7 @@ fn format_bytes(bytes: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use subbake_core::{ProgressEvent, ProgressUnit, TaskKind};
+    use subbake_app::{ProgressEvent, ProgressUnit, TaskKind};
 
     use super::{format_bytes, format_progress_count};
 

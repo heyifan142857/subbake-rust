@@ -2,11 +2,13 @@ use std::fmt::Write as _;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use subbake_adapters::{
-    BatchTranslationOutcome, PipelineOutcome, ProviderCheckOutcome, RuntimeOutcome,
-    SubtitleEditOutcome, TranscriptionOutcome, TranslationOutcome, WhisperOutcome,
+use subbake_app::{
+    management::{ProviderCheckOutcome, RuntimeOutcome},
+    transcription::{PipelineOutcome, TranscriptionOutcome, WhisperOutcome},
+    translation::{
+        BatchTranslationOutcome, PipelineResult, SubtitleEditOutcome, TranslationOutcome,
+    },
 };
-use subbake_core::entities::PipelineResult;
 
 pub fn print_translation_outcome(
     outcome: &TranslationOutcome,
@@ -332,7 +334,7 @@ fn translation_text(result: &PipelineResult, output_path: &Path) -> String {
     if result.terminology.candidates > 0
         || result.terminology.entries_added > 0
         || result.terminology.degraded
-        || result.terminology.usage != subbake_core::Usage::default()
+        || result.terminology.usage != subbake_app::translation::Usage::default()
     {
         output.push_str(&format!(
             "Terminology: {} candidate(s), {} added, {} conflict(s) omitted{}\n",
@@ -640,7 +642,7 @@ fn translation_outcome_value(outcome: &TranslationOutcome) -> serde_json::Value 
 
 fn translation_result_value(
     result: &PipelineResult,
-    quality: Option<&subbake_core::QualityReport>,
+    quality: Option<&subbake_app::inspection::QualityReport>,
 ) -> serde_json::Value {
     let output_path = result
         .output_path
@@ -701,7 +703,7 @@ fn translation_result_value(
 
 #[cfg(test)]
 mod tests {
-    use subbake_core::entities::{BatchPlanEntry, Usage};
+    use subbake_app::translation::{BatchPlanEntry, Usage};
 
     use super::*;
 
@@ -712,7 +714,7 @@ mod tests {
             batches_translated: 0,
             review_batches: 0,
             usage: Usage::default(),
-            mode: subbake_core::TranslationMode::Turbo,
+            mode: subbake_app::configuration::TranslationMode::Turbo,
             deduplicated_segments: 0,
             reviewer_fallback: false,
             dry_run: true,
@@ -750,7 +752,7 @@ mod tests {
             batches_translated: 0,
             review_batches: 0,
             usage: Usage::default(),
-            mode: subbake_core::TranslationMode::Turbo,
+            mode: subbake_app::configuration::TranslationMode::Turbo,
             deduplicated_segments: 0,
             reviewer_fallback: false,
             dry_run: true,
@@ -780,7 +782,7 @@ mod tests {
     #[test]
     fn partial_edit_preview_is_explicit_and_bounds_terminal_diff() {
         let changes = (1..=45)
-            .map(|index| subbake_adapters::SubtitleEditChange {
+            .map(|index| subbake_app::translation::SubtitleEditChange {
                 id: index.to_string(),
                 before: format!("before {index}"),
                 after: format!("after {index}"),
@@ -830,14 +832,16 @@ mod tests {
 
     #[test]
     fn whisper_text_reports_status_paths() {
-        let output = whisper_text(&WhisperOutcome::Status(subbake_adapters::WhisperStatus {
-            binary_path: "whisper-cli".into(),
-            binary_exists: false,
-            models_dir: "models".into(),
-            models_dir_exists: true,
-            version: None,
-            capability_error: None,
-        }));
+        let output = whisper_text(&WhisperOutcome::Status(
+            subbake_app::transcription::WhisperStatus {
+                binary_path: "whisper-cli".into(),
+                binary_exists: false,
+                models_dir: "models".into(),
+                models_dir_exists: true,
+                version: None,
+                capability_error: None,
+            },
+        ));
 
         assert!(output.contains("whisper-cli (missing)"));
         assert!(output.contains("models (found)"));
@@ -846,10 +850,10 @@ mod tests {
     #[test]
     fn whisper_text_lists_models() {
         let output = whisper_text(&WhisperOutcome::ModelList(
-            subbake_adapters::WhisperModelList {
+            subbake_app::transcription::WhisperModelList {
                 models_dir: "models".into(),
                 models_dir_exists: true,
-                models: vec![subbake_adapters::WhisperModel {
+                models: vec![subbake_app::transcription::WhisperModel {
                     name: "base".to_owned(),
                     path: "models/ggml-base.bin".into(),
                 }],
@@ -866,7 +870,7 @@ mod tests {
     #[test]
     fn runtime_text_reports_clean_result() {
         let output = runtime_text(&RuntimeOutcome::Clean(
-            subbake_adapters::RuntimeCleanOutcome {
+            subbake_app::management::RuntimeCleanOutcome {
                 root_dir: ".subbake".into(),
                 removed: false,
             },

@@ -25,7 +25,7 @@ use crate::embedded_subtitles::{
 use crate::error::{AdapterError, AdapterResult};
 use crate::fs::{
     default_output_path_with_language, is_supported_subtitle_path, read_document,
-    render_and_write_document, stable_runtime_input_path, write_file_atomically,
+    stable_runtime_input_path, write_file_atomically, write_file_with_policy,
 };
 use crate::providers::build_backend;
 use crate::runtime_store::FileRuntimeStore;
@@ -185,22 +185,26 @@ pub fn translate_input_cancellable_with_progress(
 }
 
 pub fn translate_input_cancellable_with_progress_and_quality(
-    mut request: TranslationRequest,
+    request: TranslationRequest,
     cancellation: &CancellationGuard,
     progress: SharedProgress,
     quality_gate: QualityGate,
 ) -> AdapterResult<TranslationOutcome> {
+    translate_input_with_comparison(request, cancellation, progress, quality_gate)
+        .map(|(outcome, _)| outcome)
+}
+
+/// Standalone translations return the aligned output before rendering.
+/// Dry runs and media container workflows have no document comparison.
+pub fn translate_input_with_comparison(
+    mut request: TranslationRequest,
+    cancellation: &CancellationGuard,
+    progress: SharedProgress,
+    quality_gate: QualityGate,
+) -> AdapterResult<(TranslationOutcome, Option<TranslationComparison>)> {
     check_cancelled(cancellation)?;
     if is_supported_subtitle_path(&request.input_path) {
-        let runtime_dir = prepare_translation_runtime(&mut request)?;
-        let mut outcome = translate_subtitle_cancellable_with_progress_and_quality(
-            request,
-            cancellation,
-            progress,
-            quality_gate,
-        )?;
-        outcome.runtime_dir = runtime_dir;
-        Ok(outcome)
+        run_subtitle(request, cancellation, progress, None, quality_gate)
     } else if is_supported_subtitle_container_path(&request.input_path) {
         let runtime_dir = prepare_translation_runtime(&mut request)?;
         let mut outcome = translate_embedded_subtitle_cancellable_with_progress_and_quality(
@@ -210,7 +214,7 @@ pub fn translate_input_cancellable_with_progress_and_quality(
             quality_gate,
         )?;
         outcome.runtime_dir = runtime_dir;
-        Ok(outcome)
+        Ok((outcome, None))
     } else {
         Err(AdapterError::invalid_input(
             "`translate` accepts subtitle files or MKV, MP4/M4V/MOV, and WebM containers with text subtitle streams; use `pipeline` when transcription is required",
@@ -276,13 +280,31 @@ pub fn translate_subtitle_cancellable_with_progress_and_quality(
     )
 }
 
+/// The exact aligned segments used for rendering, before bilingual formatting.
+#[derive(Debug, PartialEq)]
+pub struct TranslationComparison {
+    pub source: Vec<subbake_core::SubtitleSegment>,
+    pub translated: Vec<subbake_core::SubtitleSegment>,
+}
+
 pub(crate) fn translate_subtitle_cancellable_with_progress_and_identity(
-    mut request: TranslationRequest,
+    request: TranslationRequest,
     cancellation: &CancellationGuard,
     progress: SharedProgress,
     identity: Option<TranslationInputIdentity>,
     quality_gate: QualityGate,
 ) -> AdapterResult<TranslationOutcome> {
+    run_subtitle(request, cancellation, progress, identity, quality_gate)
+        .map(|(outcome, _)| outcome)
+}
+
+fn run_subtitle(
+    mut request: TranslationRequest,
+    cancellation: &CancellationGuard,
+    progress: SharedProgress,
+    identity: Option<TranslationInputIdentity>,
+    quality_gate: QualityGate,
+) -> AdapterResult<(TranslationOutcome, Option<TranslationComparison>)> {
     check_cancelled(cancellation)?;
     normalize_translation_languages(&mut request.settings)?;
     request.output_language_tag = request
@@ -442,15 +464,18 @@ pub(crate) fn translate_subtitle_cancellable_with_progress_and_identity(
         );
         event.state = subbake_core::TaskState::Completed;
         terminal_progress.emit(event);
-        return Ok(TranslationOutcome {
-            result: run.result,
-            output_path: None,
-            subtitle_entries: document.segments.len(),
-            container_change: None,
-            runtime_dir,
-            quality: None,
-            source_ocr,
-        });
+        return Ok((
+            TranslationOutcome {
+                result: run.result,
+                output_path: None,
+                subtitle_entries: document.segments.len(),
+                container_change: None,
+                runtime_dir,
+                quality: None,
+                source_ocr,
+            },
+            None,
+        ));
     }
 
     let render_options = RenderOptions::new(
@@ -466,12 +491,13 @@ pub(crate) fn translate_subtitle_cancellable_with_progress_and_identity(
     check_cancelled(cancellation)?;
     let mut source_document = document.clone();
     source_document.segments = run.source_segments.clone();
-    render_and_write_document(
+    let rendered = subbake_core::formats::render_document(
         &source_document,
         &run.translated_segments,
-        &output_path,
         &render_options,
     )?;
+    check_cancelled(cancellation)?;
+    write_file_with_policy(&output_path, rendered.as_bytes(), None, request.overwrite)?;
 
     let mut result = run.result;
     result.output_path = Some(output_path.clone());
@@ -486,15 +512,21 @@ pub(crate) fn translate_subtitle_cancellable_with_progress_and_identity(
     event.resumed = result.resumed_translation_batches as u64;
     event.usage = result.usage;
     terminal_progress.emit(event);
-    Ok(TranslationOutcome {
-        result,
-        output_path: Some(output_path),
-        subtitle_entries: document.segments.len(),
-        container_change: None,
-        runtime_dir,
-        quality: Some(quality),
-        source_ocr,
-    })
+    Ok((
+        TranslationOutcome {
+            result,
+            output_path: Some(output_path),
+            subtitle_entries: document.segments.len(),
+            container_change: None,
+            runtime_dir,
+            quality: Some(quality),
+            source_ocr,
+        },
+        Some(TranslationComparison {
+            source: run.source_segments,
+            translated: run.translated_segments,
+        }),
+    ))
 }
 
 fn bitmap_ocr_summary(

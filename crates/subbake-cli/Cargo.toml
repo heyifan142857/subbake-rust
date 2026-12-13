@@ -18,14 +18,15 @@ path = "src/lib.rs"
 
 [features]
 default = ["agent"]
-agent = ["dep:subbake-agent"]
+agent = ["dep:subbake-agent", "dep:subbake-adapters", "dep:subbake-core"]
 
 [dependencies]
+subbake-app = { version = "=0.2.0-alpha.2", path = "../subbake-app" }
 ctrlc = { version = "3.5", features = ["termination"] }
 serde_json = "1"
-subbake-adapters = { version = "=0.2.0-alpha.2", path = "../subbake-adapters" }
+subbake-adapters = { version = "=0.2.0-alpha.2", path = "../subbake-adapters", optional = true }
 subbake-agent = { version = "=0.2.0-alpha.2", path = "../subbake-agent", optional = true }
-subbake-core = { version = "=0.2.0-alpha.2", path = "../subbake-core" }
+subbake-core = { version = "=0.2.0-alpha.2", path = "../subbake-core", optional = true }
 thiserror = "2"
 
 [dev-dependencies]

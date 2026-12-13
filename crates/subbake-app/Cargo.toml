@@ -1,0 +1,20 @@
+[package]
+name = "subbake-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json = "1"
+subbake-adapters = { version = "=0.2.0-alpha.2", path = "../subbake-adapters" }
+subbake-core = { version = "=0.2.0-alpha.2", path = "../subbake-core" }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

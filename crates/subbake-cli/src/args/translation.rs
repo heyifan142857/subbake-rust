@@ -1,4 +1,4 @@
-use subbake_adapters::{ApiFormat, SettingsOverrides};
+use subbake_app::configuration::{ApiFormat, SettingsOverrides};
 
 use super::{
     parse_batch_size, parse_bilingual_font_scale, parse_nonnegative_usize, parse_positive_f64,
@@ -129,23 +129,30 @@ impl TranslationOptionGroup {
             "--in-place-container" => overrides.output.preserve_source_container = Some(false),
             "--mode" => {
                 overrides.translation.mode = Some(
-                    subbake_core::TranslationMode::parse(&required_value(args, index, option)?)
-                        .map_err(|error| CliError::usage(error.to_string()))?,
+                    subbake_app::configuration::TranslationMode::parse(&required_value(
+                        args, index, option,
+                    )?)
+                    .map_err(|error| CliError::usage(error.to_string()))?,
                 )
             }
             "--ocr-correction" => {
                 overrides.translation.ocr_correction = Some(
-                    subbake_core::OcrCorrectionMode::parse(&required_value(args, index, option)?)
-                        .map_err(|error| CliError::usage(error.to_string()))?,
+                    subbake_app::configuration::OcrCorrectionMode::parse(&required_value(
+                        args, index, option,
+                    )?)
+                    .map_err(|error| CliError::usage(error.to_string()))?,
                 )
             }
             "--no-review" => {
-                overrides.translation.review_policy = Some(subbake_core::ReviewPolicy::Off)
+                overrides.translation.review_policy =
+                    Some(subbake_app::configuration::ReviewPolicy::Off)
             }
             "--review" => {
                 overrides.translation.review_policy = Some(
-                    subbake_core::ReviewPolicy::parse(&required_value(args, index, option)?)
-                        .map_err(|error| CliError::usage(error.to_string()))?,
+                    subbake_app::configuration::ReviewPolicy::parse(&required_value(
+                        args, index, option,
+                    )?)
+                    .map_err(|error| CliError::usage(error.to_string()))?,
                 )
             }
             "--dry-run" => overrides.translation.dry_run = Some(true),

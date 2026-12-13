@@ -1,4 +1,4 @@
-use subbake_adapters::{RuntimeRequest, run_runtime};
+use subbake_app::management::{RuntimeRequest, run_runtime};
 
 use crate::CliResult;
 use crate::args::RuntimeArgs;

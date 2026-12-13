@@ -1,17 +1,14 @@
-use subbake_adapters::read_document;
-use subbake_core::{QualityPolicy, inspect_quality};
-
-use crate::args::{QaArgs, QaFailOn};
+use crate::args::QaArgs;
 use crate::{CliError, CliResult};
+use subbake_app::inspection::check_quality;
 
 pub fn run(args: QaArgs) -> CliResult<()> {
-    let document = read_document(&args.subtitle_path)?;
-    let report = inspect_quality(&document, QualityPolicy::default());
+    let (report, failed) = check_quality(&args.subtitle_path, args.fail_on)?;
     if args.json {
         crate::output::print_json_value(
             "qa_report",
             serde_json::to_value(&report).map_err(|error| {
-                subbake_adapters::AdapterError::invalid_input(format!("encode QA report: {error}"))
+                subbake_app::AppError::invalid_input(format!("encode QA report: {error}"))
             })?,
         );
     } else {
@@ -28,11 +25,6 @@ pub fn run(args: QaArgs) -> CliResult<()> {
         }
     }
 
-    let failed = match args.fail_on {
-        QaFailOn::Never => false,
-        QaFailOn::Error => report.errors > 0,
-        QaFailOn::Warning => report.errors > 0 || report.warnings > 0,
-    };
     if failed {
         return Err(CliError::usage(format!(
             "subtitle QA threshold failed with {} error(s) and {} warning(s)",

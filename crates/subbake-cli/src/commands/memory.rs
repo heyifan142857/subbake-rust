@@ -1,4 +1,4 @@
-use subbake_adapters::{MemoryRequest, manage_memory};
+use subbake_app::management::{MemoryRequest, manage_memory};
 
 use crate::CliResult;
 use crate::args::MemoryArgs;

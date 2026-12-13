@@ -1,8 +1,8 @@
 use std::io;
 
-use subbake_adapters::AdapterError;
 #[cfg(feature = "agent")]
 use subbake_agent::AgentError;
+use subbake_app::AppError as AdapterError;
 use thiserror::Error;
 
 pub type CliResult<T> = Result<T, CliError>;
@@ -88,7 +88,7 @@ impl From<io::Error> for CliError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use subbake_adapters::ConfigError;
+    use subbake_app::configuration::ConfigError;
 
     #[test]
     fn exit_codes_follow_structured_error_categories() {

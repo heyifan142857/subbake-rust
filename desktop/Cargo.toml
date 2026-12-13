@@ -1,0 +1,35 @@
+[package]
+name = "subbake-desktop"
+version = "0.2.0-alpha.2"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+
+# Keep native windowing dependencies out of the CLI and its MSRV checks.
+[workspace]
+
+[[bin]]
+name = "sbake-gui"
+path = "src/main.rs"
+
+[dependencies]
+async-channel = "2"
+gpui = "0.3.0"
+gpui_platform = { version = "0.3.0", features = ["wayland", "x11", "font-kit"] }
+subbake-app = { path = "../crates/subbake-app" }
+futures-lite = "2"
+unicode-segmentation = "1"
+
+[dev-dependencies]
+tempfile = "3.27"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+unwrap_used = "deny"
+
+[profile.dev]
+debug = 0

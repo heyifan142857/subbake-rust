@@ -1,7 +1,7 @@
 use crate::CliResult;
 use crate::args::{OvernightAction, OvernightArgs};
 use crate::output::print_json_value;
-use subbake_adapters::{
+use subbake_app::translation::{
     OvernightCollectRequest, OvernightStatusRequest, OvernightSubmitRequest, collect_overnight,
     overnight_status, submit_overnight,
 };
@@ -17,7 +17,7 @@ pub fn run(args: OvernightArgs) -> CliResult<()> {
                     output_path: args.output,
                     settings: args.settings,
                 },
-                cancellation.guard(),
+                &cancellation.context(),
             )?;
             if json {
                 print_json_value(
@@ -41,7 +41,7 @@ pub fn run(args: OvernightArgs) -> CliResult<()> {
                     manifest_path: args.input_path,
                     settings: args.settings,
                 },
-                cancellation.guard(),
+                &cancellation.context(),
             )?;
             if json {
                 print_json_value(
@@ -76,7 +76,7 @@ pub fn run(args: OvernightArgs) -> CliResult<()> {
                     settings: args.settings,
                     overwrite,
                 },
-                cancellation.guard(),
+                &cancellation.context(),
             )?;
             if json {
                 print_json_value(

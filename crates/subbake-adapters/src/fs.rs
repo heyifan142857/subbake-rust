@@ -90,6 +90,15 @@ pub(crate) fn write_file_atomically_with_permissions(
     bytes: &[u8],
     new_file_permissions: Option<fs::Permissions>,
 ) -> AdapterResult<()> {
+    write_file_with_policy(output_path, bytes, new_file_permissions, true)
+}
+
+pub(crate) fn write_file_with_policy(
+    output_path: &Path,
+    bytes: &[u8],
+    new_file_permissions: Option<fs::Permissions>,
+    overwrite: bool,
+) -> AdapterResult<()> {
     let parent = output_path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -150,7 +159,20 @@ pub(crate) fn write_file_atomically_with_permissions(
         return Err(error);
     }
 
-    publish_staged_file(&temporary, output_path)?;
+    if overwrite {
+        publish_staged_file(&temporary, output_path)?;
+    } else {
+        // Another process may have created the destination while a model was running.
+        tempfile::TempPath::try_from_path(temporary)?
+            .persist_noclobber(output_path)
+            .map_err(|err| {
+                AdapterError::external_io(
+                    "publish new subtitle",
+                    Some(output_path.to_path_buf()),
+                    err.error,
+                )
+            })?;
+    }
     let written = fs::read(output_path).map_err(|source| {
         AdapterError::external_io(
             "verify atomic write",
@@ -393,6 +415,16 @@ mod tests {
     use std::sync::{Arc, Barrier};
 
     use super::*;
+
+    #[test]
+    fn publishing_without_overwrite_protects_a_late_destination() {
+        let root = tempfile::tempdir().expect("temporary directory");
+        let target = root.path().join("clip.srt");
+        fs::write(&target, b"other process").expect("competing write");
+        assert!(write_file_with_policy(&target, b"translation", None, false).is_err());
+        assert_eq!(fs::read(target).expect("original"), b"other process");
+        assert_eq!(fs::read_dir(root.path()).expect("entries").count(), 1);
+    }
 
     #[test]
     fn stable_runtime_path_canonicalizes_an_existing_path() {

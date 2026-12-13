@@ -1,6 +1,6 @@
 # SubBake
 
-SubBake 是一个使用 Rust 编写的字幕翻译与音视频转写命令行工具，同时提供交互式终端代理。它面向需要批量处理、断点续跑和稳定输出校验的字幕工作流。
+SubBake 是一个使用 Rust 编写的字幕翻译与音视频转写工具，提供命令行、交互式终端代理和 [GPUI 桌面端](docs/desktop.md)。它面向需要批量处理、断点续跑和稳定输出校验的字幕工作流。
 
 > 项目目前处于预览阶段，命令和配置仍可能调整。建议在重要任务中保留原始文件，并先用少量内容验证配置。
 
@@ -42,6 +42,15 @@ cargo install --path crates/subbake-cli
 
 ```bash
 cargo install --path crates/subbake-cli --no-default-features
+```
+
+### Linux 桌面端（预览）
+
+桌面端支持单文件预览、离线质检、模型配置、自动保存和原译文对照。按[桌面端构建说明](docs/desktop.md)安装系统依赖后，在仓库根目录执行以下命令。桌面端有独立的工具链和锁文件。
+
+```bash
+cd desktop
+cargo run --locked -- ../sample.srt
 ```
 
 ## 快速开始

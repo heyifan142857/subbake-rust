@@ -1,28 +1,24 @@
-use subbake_adapters::{ProjectInspectionRequest, inspect_subtitle_project, write_file_atomically};
-use subbake_core::{ProjectConsistencyIssue, ProjectTranslationStatus};
+use subbake_app::inspection::{ProjectConsistencyIssue, ProjectTranslationStatus};
+use subbake_app::inspection::{ProjectInspectionRequest, inspect_project};
 
 use crate::args::ProjectArgs;
 use crate::{CliError, CliResult};
 
 pub fn run(args: ProjectArgs) -> CliResult<()> {
-    let report = inspect_subtitle_project(ProjectInspectionRequest {
-        root: args.root,
-        recursive: args.recursive,
-    })?;
-    let encoded = serde_json::to_vec_pretty(&report).map_err(|error| {
-        subbake_adapters::AdapterError::invalid_input(format!("encode project report: {error}"))
-    })?;
-    if let Some(path) = &args.output {
-        write_file_atomically(path, &encoded)?;
-    }
-
+    let inspection = inspect_project(
+        ProjectInspectionRequest {
+            root: args.root,
+            recursive: args.recursive,
+        },
+        args.output.as_deref(),
+        args.fail_on,
+    )?;
+    let report = inspection.report;
     if args.json {
         crate::output::print_json_value(
             "project_report",
             serde_json::to_value(&report).map_err(|error| {
-                subbake_adapters::AdapterError::invalid_input(format!(
-                    "encode project report: {error}"
-                ))
+                subbake_app::AppError::invalid_input(format!("encode project report: {error}"))
             })?,
         );
     } else {
@@ -76,16 +72,7 @@ pub fn run(args: ProjectArgs) -> CliResult<()> {
         }
     }
 
-    let qa_failed = args.fail_on.fails(&subbake_core::QualityReport {
-        version: 1,
-        segments: report.summary.segments,
-        errors: report.summary.qa_errors,
-        warnings: report.summary.qa_warnings,
-        issues: Vec::new(),
-    });
-    if qa_failed
-        || report.summary.consistency_issues > 0 && args.fail_on != subbake_core::QualityGate::Never
-    {
+    if inspection.failed {
         return Err(CliError::usage(format!(
             "project preflight failed with {} QA error(s), {} QA warning(s), and {} consistency issue(s)",
             report.summary.qa_errors, report.summary.qa_warnings, report.summary.consistency_issues

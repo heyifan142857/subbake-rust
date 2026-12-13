@@ -3,6 +3,7 @@ members = [
   "crates/subbake-core",
   "crates/subbake-adapters",
   "crates/subbake-agent",
+  "crates/subbake-app",
   "crates/subbake-cli",
 ]
 resolver = "3"
