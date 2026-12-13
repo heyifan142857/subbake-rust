@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=SubBake Studio
+GenericName=Subtitle Translator
+Comment=Preview, transcribe and translate subtitles
+Exec=sbake-gui %f
+Icon=subbake
+StartupWMClass=subbake
+Terminal=false
+Categories=AudioVideo;Video;
+MimeType=application/x-subrip;text/vtt;text/x-ssa;application/ttml+xml;
+Keywords=Subtitles;Translation;Speech;ASR;

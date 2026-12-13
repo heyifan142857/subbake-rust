@@ -69,7 +69,19 @@ impl ProgressSink for CliProgress {
                 TaskState::Completed | TaskState::Failed | TaskState::Cancelled
             )
         {
+            let hint = match event.stage.to_ascii_uppercase().as_str() {
+                "PREPARE_AUDIO" | "TERMINOLOGY_PREFLIGHT" => "Preheating",
+                "RECOGNIZE" | "TRANSCRIBE" => "Grilling the audio",
+                "TRANSLATE" => "Baking subtitles",
+                "REVIEW" | "FINAL_REVIEW" => "Checking the crust",
+                "WRITE_OUTPUT" => "Fresh out of the oven",
+                _ if event.translation.is_some() => "Baking subtitles",
+                _ => "",
+            };
             eprint!("\r\x1b[2K{line}");
+            if !hint.is_empty() {
+                eprint!(" · {hint}…");
+            }
             let _ = io::stderr().flush();
         } else {
             if self.tty {

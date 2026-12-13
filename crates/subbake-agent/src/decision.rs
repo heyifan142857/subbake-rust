@@ -413,7 +413,7 @@ impl AgentEngine {
                 .with_tools(definitions, choice)
             };
             if let Some(observer) = self.observer.as_mut() {
-                observer.on_thinking("Deciding next action…");
+                observer.on_thinking("Planning the next batch");
             }
             match backend.execute(request, &model_guard) {
                 Ok(response) => return native_decision(response).map(Some),
@@ -431,7 +431,7 @@ impl AgentEngine {
         }
 
         if let Some(observer) = self.observer.as_mut() {
-            observer.on_thinking("Deciding next action…");
+            observer.on_thinking("Planning the next batch");
         }
         let messages = build_json_messages(
             input,

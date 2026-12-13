@@ -40,7 +40,7 @@ pub fn primary(t: Theme, id: &'static str, label: &'static str, enabled: bool) -
     button(t, id, label, enabled)
         .bg(t.accent)
         .border_color(t.accent)
-        .text_color(rgb(if t.dark { 0x102b25 } else { 0xffffff }))
+        .text_color(rgb(if t.dark { 0x281608 } else { 0xffffff }))
 }
 
 pub fn icon(name: &str, color: gpui::Hsla) -> gpui::Svg {

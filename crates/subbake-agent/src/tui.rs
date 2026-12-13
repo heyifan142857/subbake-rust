@@ -635,56 +635,82 @@ fn startup_panel_lines(info: &StartupInfo, width: u16) -> Vec<Line<'static>> {
     let inner_width = width.saturating_sub(2);
     let value_style = Style::default().fg(Color::Cyan);
     let border_style = Style::default().fg(Color::DarkGray);
-    let row = |label: &'static str, value: &str| {
-        let prefix = format!("  {label:<10}");
-        let available = inner_width.saturating_sub(display_width(&prefix));
-        let value = truncate_with_ellipsis(value, available);
-        let padding = " ".repeat(available.saturating_sub(display_width(&value)));
-        Line::from(vec![
-            Span::styled("│", border_style),
-            Span::styled(prefix, Style::default().fg(Color::DarkGray)),
-            Span::styled(value, value_style),
-            Span::raw(padding),
-            Span::styled("│", border_style),
-        ])
+    // Reserve space for the mark only when the metadata remains readable.
+    let mark = [
+        "╭────────────╮",
+        "│            │",
+        "│  ━━━━━━━━  │",
+        "│   ━━━━━━   │",
+        "╰────────────╯",
+        "  ╱╲  ╱╲  ╱╲  ",
+        " ╱  ╲╱  ╲╱  ╲ ",
+    ];
+    let show_mark = inner_width >= 64;
+    let mark_width = if show_mark {
+        display_width(mark[0]) + 3
+    } else {
+        0
     };
-    let blank = || {
-        Line::from(vec![
-            Span::styled("│", border_style),
-            Span::raw(" ".repeat(inner_width)),
-            Span::styled("│", border_style),
-        ])
-    };
-    let title = truncate_with_ellipsis(&format!("  SubBake v{}", info.version), inner_width);
-    let title_padding = " ".repeat(inner_width.saturating_sub(display_width(&title)));
-    vec![
-        Line::from(Span::styled(
-            format!("╭{}╮", "─".repeat(inner_width)),
-            border_style,
-        )),
-        Line::from(vec![
-            Span::styled("│", border_style),
-            Span::styled(title, Style::default().add_modifier(Modifier::BOLD)),
-            Span::raw(title_padding),
-            Span::styled("│", border_style),
-        ]),
-        blank(),
-        row("Provider", &info.provider),
-        row("Model", &info.model),
-        row("Config", &info.config),
-        row(
+    let available = inner_width - mark_width;
+    let mut lines = vec![Line::from(Span::styled(
+        format!("╭{}╮", "─".repeat(inner_width)),
+        border_style,
+    ))];
+    for (i, (label, value)) in [
+        ("", format!("SubBake v{}", info.version)),
+        ("", String::new()),
+        ("Provider", info.provider.clone()),
+        ("Model", info.model.clone()),
+        ("Config", info.config.clone()),
+        (
             "Cache",
             if info.cache_enabled {
                 "Enabled"
             } else {
                 "Disabled"
-            },
+            }
+            .into(),
         ),
-        Line::from(Span::styled(
-            format!("╰{}╯", "─".repeat(inner_width)),
-            border_style,
-        )),
+        ("", String::new()),
     ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut spans = vec![Span::styled("│", border_style)];
+        if show_mark {
+            let color = Color::Rgb(230, 161, 92);
+            spans.push(Span::styled(
+                format!("  {} ", mark[i]),
+                Style::default().fg(color),
+            ));
+        }
+        let prefix = if label.is_empty() {
+            "  ".to_owned()
+        } else {
+            format!("  {label:<10}")
+        };
+        let prefix = truncate_with_ellipsis(&prefix, available);
+        let room = available.saturating_sub(display_width(&prefix));
+        let value = truncate_with_ellipsis(&value, room);
+        let padding = room.saturating_sub(display_width(&value));
+        spans.push(Span::styled(prefix, border_style));
+        spans.push(Span::styled(
+            value,
+            if i == 0 {
+                Style::default().add_modifier(Modifier::BOLD)
+            } else {
+                value_style
+            },
+        ));
+        spans.push(Span::raw(" ".repeat(padding)));
+        spans.push(Span::styled("│", border_style));
+        lines.push(Line::from(spans));
+    }
+    lines.push(Line::from(Span::styled(
+        format!("╰{}╯", "─".repeat(inner_width)),
+        border_style,
+    )));
+    lines
 }
 
 fn session_input_hint() -> &'static str {
@@ -888,6 +914,14 @@ mod tests {
         assert!(rendered.contains("SubBake v0.2.0-alpha.1 (1234abcd, dirty)"));
     }
 
+    #[test]
+    fn startup_mark_fits_and_collapses_on_narrow_terminals() {
+        for width in [20, 50, 66, 80, 120] {
+            let lines = startup_panel_lines(&StartupInfo::default(), width);
+            assert!(lines.iter().all(|l| l.width() == usize::from(width)));
+            assert_eq!(lines[6].to_string().contains("╱╲"), width >= 66);
+        }
+    }
     #[test]
     fn history_height_uses_display_width_for_mixed_cjk_text() {
         let message = Msg {

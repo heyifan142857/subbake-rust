@@ -13,6 +13,7 @@ fn main() {
     gpui_platform::application().run(move |cx: &mut App| {
         let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
         let options = WindowOptions {
+            app_id: Some("subbake".into()),
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(size(px(800.), px(540.))),
             titlebar: Some(TitlebarOptions {

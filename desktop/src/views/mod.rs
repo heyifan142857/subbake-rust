@@ -385,7 +385,7 @@ impl Workspace {
                 .as_ref()
                 .map(|(done, total, unit)| format!("{done} of {total} {unit}"))
                 .or_else(|| progress.map(|p| p.stage.replace('_', " ")))
-                .unwrap_or_else(|| "Preparing…".into());
+                .unwrap_or_else(|| "Preheating…".into());
             bar = bar.child(
                 column()
                     .gap_1()
@@ -567,19 +567,6 @@ impl Render for Workspace {
                     .flex_none()
                     .px_5()
                     .gap_3()
-                    .child(
-                        column()
-                            .justify_center()
-                            .gap_1()
-                            .px(px(6.))
-                            .size(px(30.))
-                            .rounded_lg()
-                            .bg(t.accent)
-                            .children(
-                                [18., 12., 7.]
-                                    .map(|w| div().w(px(w)).h(px(2.5)).rounded_full().bg(t.bg)),
-                            ),
-                    )
                     .child(
                         div()
                             .text_lg()

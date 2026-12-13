@@ -31,6 +31,7 @@ enum Control {
 }
 
 pub(super) struct Editor {
+    about: bool,
     page: Page,
     selected: String,
     entries: Vec<String>,
@@ -46,6 +47,7 @@ fn sorted<'a>(names: impl Iterator<Item = &'a String>) -> Vec<String> {
 impl Editor {
     pub fn new(session: &Session, cx: &mut App) -> Self {
         let mut view = Self {
+            about: false,
             page: Page::Backends,
             selected: String::new(),
             entries: Vec::new(),
@@ -302,18 +304,6 @@ impl Workspace {
         let t = self.theme;
         let idle = self.idle();
         let panel = div().flex().flex_1().min_h_0().bg(t.bg);
-        let Some(config) = &self.session.config else {
-            return panel
-                .p_6()
-                .child(
-                    button(t, "reload", "Reload settings", idle).on_click(cx.listener(
-                        |v, _, _, cx| {
-                            v.editor = None;
-                            v.run(Command::Load, cx);
-                        },
-                    )),
-                );
-        };
         let nav = column()
             .w(px(205.))
             .flex_none()
@@ -332,9 +322,10 @@ impl Workspace {
             .children(TABS.map(|(page, label)| {
                 button(t, label, label, idle)
                     .justify_start()
-                    .when(!self.local.page && page == editor.page, |b| {
-                        b.bg(t.tint).text_color(t.accent)
-                    })
+                    .when(
+                        !editor.about && !self.local.page && page == editor.page,
+                        |b| b.bg(t.tint).text_color(t.accent),
+                    )
                     .on_click(cx.listener(move |v, _, _, cx| {
                         if v.idle()
                             && let Some(editor) = &mut v.editor
@@ -342,6 +333,7 @@ impl Workspace {
                             v.menu = None;
                             v.session.reset_status();
                             v.local.page = false;
+                            editor.about = false;
                             editor.page = page;
                             editor.selected.clear();
                             editor.refresh(&v.session, cx);
@@ -355,6 +347,9 @@ impl Workspace {
                     .when(self.local.page, |b| b.bg(t.tint).text_color(t.accent))
                     .on_click(cx.listener(|v, _, _, cx| {
                         if v.idle() {
+                            if let Some(e) = &mut v.editor {
+                                e.about = false;
+                            }
                             v.local.page = true;
                             v.run(
                                 Command::Models(
@@ -365,10 +360,71 @@ impl Workspace {
                             );
                         }
                     })),
+            )
+            .child(
+                button(t, "about", "About", true)
+                    .justify_start()
+                    .when(editor.about, |b| b.bg(t.tint).text_color(t.accent))
+                    .on_click(cx.listener(|v, _, _, cx| {
+                        if let Some(e) = &mut v.editor {
+                            e.about = true;
+                            v.local.page = false;
+                            v.menu = None;
+                            cx.notify()
+                        }
+                    })),
             );
+        if editor.about {
+            static LOGO: std::sync::LazyLock<std::sync::Arc<gpui::Image>> =
+                std::sync::LazyLock::new(|| {
+                    std::sync::Arc::new(gpui::Image::from_bytes(
+                        gpui::ImageFormat::Svg,
+                        include_bytes!("../../assets/subbake.svg").to_vec(),
+                    ))
+                });
+            return panel.child(nav).child(
+                column()
+                    .flex_1()
+                    .justify_center()
+                    .items_center()
+                    .gap_3()
+                    .child(gpui::img(LOGO.clone()).size(px(116.)))
+                    .child(
+                        div()
+                            .text_2xl()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("SubBake Studio"),
+                    )
+                    .child(div().text_color(t.muted).child(concat!(
+                        "Version ",
+                        env!("CARGO_PKG_VERSION"),
+                        "  ·  Linux"
+                    )))
+                    .child(
+                        div()
+                            .mt_4()
+                            .child("Subtitle translation and local speech recognition"),
+                    )
+                    .child(div().text_color(t.muted).child("GPL-3.0-only"))
+                    .child(
+                        button(t, "repo", "Project on GitHub ↗", true)
+                            .on_click(|_, _, cx| cx.open_url(env!("CARGO_PKG_REPOSITORY"))),
+                    ),
+            );
+        }
         if self.local.page {
             return panel.child(nav).child(self.local_models(cx));
         }
+        let Some(config) = &self.session.config else {
+            return panel.child(nav).p_6().child(
+                button(t, "reload", "Reload settings", idle).on_click(cx.listener(
+                    |v, _, _, cx| {
+                        v.editor = None;
+                        v.run(Command::Load, cx);
+                    },
+                )),
+            );
+        };
         let testing = editor.page == Page::Test;
         let hint = match editor.page {
             Page::Backends => {

@@ -190,7 +190,7 @@ impl Workspace {
         };
         let old = self.chat.engine.take();
         self.chat.cancel = Some(cancel);
-        self.chat.activity = "Working…".into();
+        self.chat.activity = "Cooking up a reply…".into();
         self.chat.error = None;
         self.chat.sessions.clear();
         let (tx, rx) = async_channel::bounded(16);

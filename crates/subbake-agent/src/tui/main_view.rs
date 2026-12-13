@@ -85,7 +85,10 @@ fn render_progress(frame: &mut ratatui::Frame<'_>, area: Rect, view: &ViewSnapsh
                     format!("  {} ", view.spinner),
                     Style::default().fg(Color::Cyan),
                 ),
-                Span::styled("Working · ", Style::default().fg(Color::DarkGray)),
+                Span::styled(
+                    "Cooking up a reply · ",
+                    Style::default().fg(Color::DarkGray),
+                ),
                 Span::styled(key_hint, Style::default().fg(Color::DarkGray)),
             ]));
         }
@@ -95,7 +98,7 @@ fn render_progress(frame: &mut ratatui::Frame<'_>, area: Rect, view: &ViewSnapsh
     }
 
     let headline = activity.as_ref().map_or_else(
-        || "Working".to_owned(),
+        || "Cooking up a reply".to_owned(),
         |activity| activity.headline.clone(),
     );
     let width = usize::from(area.width);

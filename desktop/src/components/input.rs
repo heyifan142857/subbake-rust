@@ -234,9 +234,9 @@ impl Render for Input {
             .rounded_md()
             .border_1()
             .border_color(if focused {
-                rgba(0x39ab93ff)
+                rgba(0xd9873aff)
             } else {
-                rgba(0x8092a860)
+                rgba(0xad907660)
             })
             .track_focus(&self.focus)
             .cursor(CursorStyle::IBeam)
@@ -306,7 +306,7 @@ impl Render for Input {
                                 if selected.is_empty() {
                                     style.color
                                 } else {
-                                    rgba(0x44bba766).into()
+                                    rgba(0xe6954466).into()
                                 },
                             ));
                         }
