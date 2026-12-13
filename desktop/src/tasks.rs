@@ -14,6 +14,7 @@ use subbake_app::{
 
 pub enum Command {
     Models(ModelAction, String),
+    Directory(Option<PathBuf>, bool),
     Media(
         PathBuf,
         Box<subbake_app::transcription::TranscriptionSettings>,
@@ -41,6 +42,7 @@ pub enum Outcome {
 impl Command {
     fn label(&self) -> &'static str {
         match self {
+            Self::Directory(..) => "Checking model directory",
             Self::Models(action, _) => match action {
                 ModelAction::Install => "Installing model",
                 ModelAction::Verify => "Verifying model",
@@ -60,6 +62,9 @@ impl Command {
     pub fn execute(self, cx: &TaskContext) -> AppResult<Outcome> {
         cx.cancellation.check()?;
         match self {
+            Self::Directory(path, external) => Ok(Outcome::Models(
+                subbake_app::models::choose_directory(path, external, cx)?,
+            )),
             Self::Models(action, name) => Ok(Outcome::Models(subbake_app::models::manage(
                 action, &name, cx,
             )?)),

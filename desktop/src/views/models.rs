@@ -30,6 +30,36 @@ pub(super) fn is_media(path: &std::path::Path) -> bool {
     })
 }
 impl Workspace {
+    fn choose_models(&mut self, external: bool, cx: &mut Context<Self>) {
+        if !self.idle() {
+            return;
+        }
+        self.picking = true;
+        let picker = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Select Qwen model folder".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let result = picker.await;
+            let _ = this.update(cx, |v, cx| {
+                v.picking = false;
+                match result {
+                    Ok(Ok(Some(mut paths))) => {
+                        if let Some(path) = paths.pop() {
+                            v.run(Command::Directory(Some(path), external), cx)
+                        }
+                    }
+                    Ok(Ok(None)) => (),
+                    _ => v.session.error = Some("Could not open folder picker".into()),
+                }
+                cx.notify()
+            });
+        })
+        .detach();
+        cx.notify()
+    }
     pub(super) fn local_models(&self, cx: &Context<Self>) -> impl IntoElement {
         let t = self.theme;
         let idle = self.idle();
@@ -38,6 +68,11 @@ impl Workspace {
  .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child("Local Models"))
  .child("Speech recognition")
  .child(div().text_color(t.muted).child("Installation requires uv and downloads an isolated CPU runtime. Configure SUBBAKE_ASR_PYTHON for CUDA."));
+        body=body.child(row().gap_2()
+            .child(button(t,"directory","Change directory",idle).on_click(cx.listener(|v,_,_,cx|v.choose_models(false,cx))))
+            .child(button(t,"external","Link read-only",idle).on_click(cx.listener(|v,_,_,cx|v.choose_models(true,cx))))
+            .child(button(t,"reset-models","Reset directory",idle).on_click(cx.listener(|v,_,_,cx|v.run(Command::Directory(None,false),cx)))))
+            .child(div().text_xs().text_color(t.muted).child("Link verifies official snapshots in the selected folder. Reset unlinks them without deleting files."));
         for (i, m) in self.local.items.iter().enumerate() {
             let name = m.name.clone();
             let mut r = row()
@@ -160,8 +195,10 @@ impl Workspace {
                     }
                 })),
             )
-            .child(div().text_color(t.muted).child(
-                "Translation · Hy-MT2 is unavailable pending subtitle formatting validation.",
-            ))
+            .child(
+                div().text_color(t.muted).child(
+                    "Translation · Hy-MT2 is unavailable pending dialogue quality validation.",
+                ),
+            )
     }
 }

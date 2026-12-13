@@ -9,9 +9,76 @@ pub fn home() -> PathBuf {
         })
         .join("subbake")
 }
+fn preference() -> PathBuf {
+    home().join("asr-directory.json")
+}
+fn selected_directory() -> Option<(PathBuf, bool)> {
+    if std::env::var_os("SUBBAKE_MODELS").is_some() {
+        return None;
+    }
+    serde_json::from_slice::<Option<(PathBuf, bool)>>(&fs::read(preference()).ok()?)
+        .ok()
+        .flatten()
+        .filter(|(p, _)| p.is_absolute())
+}
+pub fn choose_directory(
+    path: Option<PathBuf>,
+    external: bool,
+    c: &CancellationGuard,
+    progress: &SharedProgress,
+) -> AdapterResult<Vec<ModelInstallState>> {
+    if std::env::var_os("SUBBAKE_MODELS").is_some() {
+        return Err(AdapterError::invalid_input(
+            "SUBBAKE_MODELS overrides the directory. Unset it before changing this setting.",
+        ));
+    }
+    let selection = if let Some(path) = path {
+        let mut base = path.canonicalize()?;
+        if !base.is_dir() {
+            return Err(AdapterError::invalid_input("Select a directory"));
+        }
+        if external {
+            let models: std::collections::BTreeMap<String, serde_json::Value> =
+                serde_json::from_str(MANIFEST)
+                    .map_err(|_| AdapterError::invalid_input("Invalid manifest"))?;
+            if models
+                .values()
+                .any(|spec| spec["folder"].as_str() == base.file_name().and_then(|x| x.to_str()))
+            {
+                base.pop();
+            }
+            let mut found = false;
+            for (name, spec) in models {
+                if base
+                    .join(spec["folder"].as_str().unwrap_or_default())
+                    .exists()
+                {
+                    manage_at(&base, true, ModelAction::Verify, &name, c, progress)?;
+                    found = true;
+                }
+            }
+            if !found {
+                return Err(AdapterError::invalid_input(
+                    "Select an official Qwen snapshot or its parent folder",
+                ));
+            }
+        }
+        Some((base, external))
+    } else {
+        None
+    };
+    c.check()?;
+    crate::write_file_atomically(
+        &preference(),
+        &serde_json::to_vec(&selection)
+            .map_err(|_| AdapterError::invalid_input("Invalid model directory"))?,
+    )?;
+    manage(ModelAction::List, "", c, progress)
+}
 pub fn directory() -> PathBuf {
     std::env::var_os("SUBBAKE_MODELS")
         .map(PathBuf::from)
+        .or_else(|| selected_directory().map(|(p, _)| p))
         .unwrap_or_else(|| home().join("models/asr"))
 }
 pub fn python() -> PathBuf {
@@ -45,10 +112,26 @@ pub fn manage(
     c: &CancellationGuard,
     progress: &SharedProgress,
 ) -> AdapterResult<Vec<ModelInstallState>> {
+    let (base, external) = selected_directory().unwrap_or_else(|| (directory(), false));
+    manage_at(&base, external, action, name, c, progress)
+}
+fn manage_at(
+    base: &Path,
+    external: bool,
+    action: ModelAction,
+    name: &str,
+    c: &CancellationGuard,
+    progress: &SharedProgress,
+) -> AdapterResult<Vec<ModelInstallState>> {
+    if external && matches!(action, ModelAction::Install | ModelAction::Uninstall) {
+        return Err(AdapterError::invalid_input(
+            "External model folder is read-only. Reset to managed storage first.",
+        ));
+    }
     let models: std::collections::BTreeMap<String, serde_json::Value> =
         serde_json::from_str(MANIFEST)
             .map_err(|_| AdapterError::invalid_input("Invalid model manifest"))?;
-    let base = directory();
+
     if action != ModelAction::List {
         if !models.contains_key(name) {
             return Err(AdapterError::invalid_input(
@@ -63,7 +146,7 @@ pub fn manage(
             &format!("{action:?}").to_lowercase(),
             name,
         ])
-        .arg(&base)
+        .arg(base)
         .arg(python())
         .arg(MANIFEST);
         let output =
@@ -103,7 +186,7 @@ pub fn manage(
             ModelInstallState {
                 name,
                 installed,
-                managed: path.join(".subbake-model").is_file(),
+                managed: !external && path.join(".subbake-model").is_file(),
                 bytes,
                 path,
             }
@@ -131,4 +214,19 @@ pub(crate) fn hash_file(path: &Path, cancellation: &CancellationGuard) -> Adapte
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn linked_folder_rejects_all_mutations() {
+        let c = CancellationGuard::never();
+        let p: SharedProgress = std::sync::Arc::new(subbake_core::NoopProgress);
+        for action in [ModelAction::Install, ModelAction::Uninstall] {
+            let e = manage_at(Path::new("."), true, action, "qwen3-asr-0.6b", &c, &p)
+                .expect_err("read only");
+            assert!(e.to_string().contains("read-only"));
+        }
+    }
 }
