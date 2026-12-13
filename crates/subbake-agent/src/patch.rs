@@ -325,6 +325,46 @@ fn patch_error<T>(message: impl Into<String>) -> AgentResult<T> {
     })
 }
 
+pub(crate) fn preview(
+    patch: &str,
+    guard: &FileGuard,
+) -> AgentResult<Vec<crate::engine::CueChange>> {
+    use subbake_core::formats::parse_document_text;
+    let mut changes = Vec::new();
+    for op in prepare_operations(parse_patch(patch)?, guard)? {
+        let PreparedOperation::Update { path, content } = op else {
+            continue;
+        };
+        let before = guard.read_file(&path)?;
+        let (Ok(a), Ok(b)) = (
+            parse_document_text(&path, &before, None),
+            parse_document_text(&path, &content, None),
+        ) else {
+            continue;
+        };
+        if a.segments.len() != b.segments.len() {
+            continue;
+        }
+        for (index, (old, new)) in a.segments.iter().zip(&b.segments).enumerate() {
+            if old != new && changes.len() < 100 {
+                changes.push(crate::engine::CueChange {
+                    path: path.clone(),
+                    index,
+                    id: old.id.clone(),
+                    time: format!(
+                        "{} – {}",
+                        old.start.as_deref().unwrap_or_default(),
+                        old.end.as_deref().unwrap_or_default()
+                    ),
+                    before: old.text.clone(),
+                    after: new.text.clone(),
+                });
+            }
+        }
+    }
+    Ok(changes)
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -433,6 +473,24 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    #[test]
+    fn review_reads_cues_without_applying() {
+        let (root, guard) = setup();
+        let text = "1\n00:00:01,000 --> 00:00:02,000\nHello\n";
+        std::fs::write(root.join("ep.srt"), text).expect("fixture");
+        let diff = preview(
+            "*** Begin Patch\n*** Update File: ep.srt\n@@\n-Hello\n+World\n*** End Patch",
+            &guard,
+        )
+        .expect("fixture");
+        assert_eq!(diff[0].before, "Hello");
+        assert_eq!(diff[0].after, "World");
+        assert_eq!(
+            std::fs::read_to_string(root.join("ep.srt")).expect("fixture"),
+            text
+        );
+        std::fs::remove_dir_all(root).expect("fixture");
+    }
     fn setup() -> (PathBuf, FileGuard) {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)

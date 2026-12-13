@@ -1,4 +1,4 @@
-//! Single-line configuration field. Native input and IME use UTF-16 offsets,
+//! Configuration and multiline chat fields. Native input and IME use UTF-16 offsets,
 //! while editing, shaping and selections use byte offsets at grapheme boundaries.
 use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, ElementInputHandler, Entity,
@@ -9,13 +9,19 @@ use gpui::{
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
+struct Row {
+    line: ShapedLine,
+    start: usize,
+    origin: Point<Pixels>,
+}
 pub struct Input {
     pub text: String,
     focus: FocusHandle,
     anchor: usize,
     cursor: usize,
     marked: Option<Range<usize>>,
-    layout: Option<(ShapedLine, Pixels)>,
+    layout: Vec<Row>,
+    multi: bool,
 }
 
 fn byte_at(text: &str, utf16: usize) -> usize {
@@ -37,10 +43,28 @@ impl Input {
             anchor: text.len(),
             text,
             marked: None,
-            layout: None,
+            layout: vec![],
+            multi: false,
         })
     }
 
+    pub fn composer(cx: &mut App) -> Entity<Self> {
+        let field = Self::new(String::new(), cx);
+        field.update(cx, |f, _| f.multi = true);
+        field
+    }
+    pub fn focused(&self, w: &Window) -> bool {
+        self.focus.is_focused(w)
+    }
+    fn hit(&self, p: Point<Pixels>) -> Option<usize> {
+        let r = self
+            .layout
+            .iter()
+            .rev()
+            .find(|r| p.y >= r.origin.y)
+            .or(self.layout.first())?;
+        Some(r.start + r.line.closest_index_for_x(p.x - r.origin.x))
+    }
     fn selection(&self) -> Range<usize> {
         self.cursor.min(self.anchor)..self.cursor.max(self.anchor)
     }
@@ -59,7 +83,12 @@ impl Input {
             .map(|r| self.bytes(r))
             .or(self.marked.take())
             .unwrap_or_else(|| self.selection());
-        let value = value.replace(['\r', '\n'], "");
+        self.layout.clear();
+        let value = if self.multi {
+            value.replace("\r\n", "\n").replace('\r', "\n")
+        } else {
+            value.replace(['\r', '\n'], "")
+        };
         self.cursor = range.start + value.len();
         self.anchor = self.cursor;
         let inserted = range.start..self.cursor;
@@ -85,6 +114,34 @@ impl Input {
                     .map_or(0, str::len)
         };
         match (command, key.key.as_str()) {
+            (false, "enter") if self.multi && self.marked.is_none() => {
+                self.insert(None, "\n");
+            }
+            (false, "up" | "down") if self.multi => {
+                let start = self.text[..self.cursor].rfind('\n').map_or(0, |i| i + 1);
+                let offset = self.text[start..self.cursor].graphemes(true).count();
+                let target = if key.key == "up" {
+                    self.text[..start.saturating_sub(1)]
+                        .rfind('\n')
+                        .map_or(0, |i| i + 1)
+                } else {
+                    self.text[self.cursor..]
+                        .find('\n')
+                        .map_or(start, |i| self.cursor + i + 1)
+                };
+                self.cursor = target
+                    + self.text[target..]
+                        .split('\n')
+                        .next()
+                        .unwrap_or_default()
+                        .graphemes(true)
+                        .take(offset)
+                        .map(str::len)
+                        .sum::<usize>();
+                if !key.modifiers.shift {
+                    self.anchor = self.cursor;
+                }
+            }
             (true, "a") => {
                 self.anchor = 0;
                 self.cursor = self.text.len();
@@ -202,11 +259,17 @@ impl EntityInputHandler for Input {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        let (line, x) = self.layout.as_ref()?;
         let range = self.bytes(r);
+        let row = self.layout.iter().rev().find(|r| r.start <= range.start)?;
+        let x = |i: usize| {
+            row.origin.x
+                + row
+                    .line
+                    .x_for_index((i - row.start).min(row.line.text.len()))
+        };
         Some(Bounds::from_corners(
-            point(*x + line.x_for_index(range.start), bounds.top()),
-            point(*x + line.x_for_index(range.end), bounds.bottom()),
+            point(x(range.start), row.origin.y),
+            point(x(range.end), row.origin.y + bounds.size.height.min(px(24.))),
         ))
     }
     fn character_index_for_point(
@@ -215,9 +278,7 @@ impl EntityInputHandler for Input {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<usize> {
-        let (line, x) = self.layout.as_ref()?;
-        (line.text.as_str() == self.text)
-            .then(|| self.utf16(0..line.closest_index_for_x(p.x - *x)).end)
+        self.hit(p).map(|ix| self.utf16(0..ix).end)
     }
 }
 
@@ -227,7 +288,7 @@ impl Render for Input {
         let focused = self.focus.is_focused(window);
         div()
             .w_full()
-            .h(px(36.))
+            .h(px(if self.multi { 106. } else { 36. }))
             .px_2()
             .py_1()
             .overflow_hidden()
@@ -245,10 +306,8 @@ impl Render for Input {
                 MouseButton::Left,
                 cx.listener(|field, event: &MouseDownEvent, window, cx| {
                     field.focus.focus(window, cx);
-                    if let Some((line, left)) = &field.layout
-                        && line.text.as_str() == field.text
-                    {
-                        field.cursor = line.closest_index_for_x(event.position.x - *left);
+                    if let Some(ix) = field.hit(event.position) {
+                        field.cursor = ix;
                         if !event.modifiers.shift {
                             field.anchor = field.cursor;
                         }
@@ -268,57 +327,72 @@ impl Render for Input {
                         let field = input.read(cx);
                         let focus = field.focus.clone();
                         let style = window.text_style();
-                        let run = TextRun {
-                            len: field.text.len(),
-                            font: style.font(),
-                            color: style.color,
-                            background_color: None,
-                            underline: None,
-                            strikethrough: None,
-                        };
-                        let line = window.text_system().shape_line(
-                            field.text.clone().into(),
-                            px(14.),
-                            &[run],
-                            None,
-                        );
-                        let caret = line.x_for_index(field.cursor);
-                        let shift = if focused {
-                            (caret - bounds.size.width + px(3.)).max(px(0.))
-                        } else {
-                            px(0.)
-                        };
-                        let left = bounds.left() - shift;
                         let selected = field.selection();
+                        let active = field.text[..field.cursor].matches('\n').count();
+                        let first = active.saturating_sub(3);
+                        let mut layout = vec![];
+                        let mut offset = 0;
+                        let cursor = field.cursor;
+                        let text = field.text.clone();
                         window.handle_input(
                             &focus,
                             ElementInputHandler::new(bounds, input.clone()),
                             cx,
                         );
-                        if focused {
-                            let start = line.x_for_index(selected.start);
-                            let width = (line.x_for_index(selected.end) - start).max(px(1.5));
-                            window.paint_quad(fill(
-                                Bounds::new(
-                                    point(left + start, bounds.top()),
-                                    size(width, bounds.size.height),
-                                ),
-                                if selected.is_empty() {
-                                    style.color
-                                } else {
-                                    rgba(0xe6954466).into()
-                                },
-                            ));
+                        for (i, part) in text.split('\n').take(first + 4).enumerate() {
+                            let start = offset;
+                            offset += part.len() + 1;
+                            if i < first {
+                                continue;
+                            }
+                            let run = TextRun {
+                                len: part.len(),
+                                font: style.font(),
+                                color: style.color,
+                                background_color: None,
+                                underline: None,
+                                strikethrough: None,
+                            };
+                            let line = window.text_system().shape_line(
+                                part.to_owned().into(),
+                                px(14.),
+                                &[run],
+                                None,
+                            );
+                            let x = |ix: usize| {
+                                line.x_for_index(ix.saturating_sub(start).min(part.len()))
+                            };
+                            let shift = if focused && i == active {
+                                (x(cursor) - bounds.size.width + px(3.)).max(px(0.))
+                            } else {
+                                px(0.)
+                            };
+                            let origin = point(
+                                bounds.left() - shift,
+                                bounds.top() + px(24. * (i - first) as f32),
+                            );
+                            if focused && selected.start < offset && selected.end >= start {
+                                let width = (x(selected.end) - x(selected.start)).max(px(1.5));
+                                window.paint_quad(fill(
+                                    Bounds::new(
+                                        point(origin.x + x(selected.start), origin.y),
+                                        size(width, px(24.)),
+                                    ),
+                                    if selected.is_empty() {
+                                        style.color
+                                    } else {
+                                        rgba(0xe6954466).into()
+                                    },
+                                ));
+                            }
+                            let _ = line.paint(origin, px(24.), TextAlign::Left, None, window, cx);
+                            layout.push(Row {
+                                line,
+                                start,
+                                origin,
+                            });
                         }
-                        let _ = line.paint(
-                            point(left, bounds.top()),
-                            bounds.size.height,
-                            TextAlign::Left,
-                            None,
-                            window,
-                            cx,
-                        );
-                        input.update(cx, |field, _| field.layout = Some((line, left)));
+                        input.update(cx, |field, _| field.layout = layout);
                     },
                 )
                 .size_full(),

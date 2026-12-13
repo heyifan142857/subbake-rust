@@ -724,7 +724,7 @@ impl Render for Workspace {
                     }
                 }),
             )
-            .on_key_down(cx.listener(|view, event: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
                 let key = &event.keystroke;
                 if key.key == "j" && (key.modifiers.control || key.modifiers.platform) {
                     view.toggle_agent(cx);
@@ -733,7 +733,9 @@ impl Render for Workspace {
                 } else if key.key == "b" && key.modifiers.control {
                     view.toggle_browser(cx);
                 } else if key.key == "enter" && (key.modifiers.control || key.modifiers.platform) {
-                    view.translate(cx);
+                    if !view.send_focused(window, cx) {
+                        view.translate(cx);
+                    }
                 } else if key.key == "escape" {
                     if let Some(active) = &mut view.active {
                         active.cancel();

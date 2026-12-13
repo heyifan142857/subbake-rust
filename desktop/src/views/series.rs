@@ -111,7 +111,11 @@ impl Workspace {
             let _ = this.update(cx, |v, cx| {
                 if v.preview_id == id {
                     match result {
-                        Ok(Outcome::Opened(d)) => v.session.document = Some(*d),
+                        Ok(Outcome::Opened(d)) => {
+                            v.selected =
+                                v.selected.filter(|i| *i < d.input.document.segments.len());
+                            v.session.document = Some(*d)
+                        }
                         Err(e) => v.session.error = Some(tasks::message(&e)),
                         _ => (),
                     }
@@ -494,5 +498,39 @@ impl Workspace {
                 }
             })),
         )
+    }
+}
+impl Workspace {
+    pub(super) fn jump_path(
+        &mut self,
+        path: &std::path::Path,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(s) = &mut self.series {
+            let rel = path.strip_prefix(&s.root).unwrap_or(path);
+            if let Some(e) = s.snapshot.episodes.iter().find(|e| {
+                e.original.as_deref() == Some(rel)
+                    || e.output.as_deref() == Some(rel)
+                    || e.source.as_ref().is_some_and(|src| src.path() == rel)
+            }) {
+                let id = e.id.clone();
+                s.snapshot.current = Some(id.clone());
+                s.snapshot.scroll.insert(id, index);
+                self.preview_episode(cx);
+                self.selected = Some(index);
+                return;
+            }
+        }
+        if let Some(doc) = &self.session.document
+            && doc.input.document.path.ends_with(path)
+            && index < doc.input.document.segments.len()
+        {
+            self.issues = false;
+            self.selected = Some(index);
+            self.scroll
+                .scroll_to_item(index, gpui::ScrollStrategy::Center);
+            cx.notify()
+        }
     }
 }

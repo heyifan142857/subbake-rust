@@ -27,7 +27,7 @@ impl Chat {
             activity: String::new(),
             review: None,
             sessions: vec![],
-            input: Input::new(String::new(), cx),
+            input: Input::composer(cx),
             attach: false,
             profile: None,
             error: None,
@@ -128,6 +128,15 @@ impl Turn {
     }
 }
 impl Workspace {
+    pub(super) fn send_focused(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
+        if !self.agent || !self.chat.input.read(cx).focused(window) {
+            return false;
+        }
+        if self.chat.review.is_none() {
+            self.turn(Action::Send(self.chat.input.read(cx).text.clone()), cx);
+        }
+        true
+    }
     fn turn(&mut self, mut action: Action, cx: &mut Context<Self>) {
         if self.chat.cancel.is_some() || self.closing || self.picking {
             return;
@@ -159,6 +168,32 @@ impl Workspace {
             if text.trim().is_empty() {
                 return;
             }
+            let mentions = text
+                .split_whitespace()
+                .filter_map(|w| w.strip_prefix('@'))
+                .map(|w| w.trim_end_matches([',', '.', ':']).to_owned())
+                .collect::<Vec<_>>();
+            if let Some(series) = &self.series {
+                for ep in &series.snapshot.episodes {
+                    if mentions.contains(&ep.id)
+                        && let Some(src) = &ep.source
+                    {
+                        text.push_str(&format!("\nEpisode {}: {}", ep.id, src.path().display()));
+                    }
+                    if mentions.iter().any(|m| m == "Glossary")
+                        && Some(&ep.id) == series.snapshot.current.as_ref()
+                    {
+                        text.push_str(&format!("\nSeason glossary override: .subbake/glossary/season-{}.json. Runtime directory: .subbake/season-{}",ep.season,ep.season));
+                    }
+                }
+            }
+            if mentions.iter().any(|m| m == "Issues")
+                && let Some(doc) = &self.session.document
+            {
+                for issue in doc.input.quality.issues.iter().take(30) {
+                    text.push_str(&format!("\nIssue #{}: {}", issue.segment_id, issue.message));
+                }
+            }
             if self.chat.attach
                 && let Some(doc) = &self.session.document
             {
@@ -176,7 +211,7 @@ impl Workspace {
                     ));
                 }
             }
-            self.chat.input = Input::new(String::new(), cx);
+            self.chat.input = Input::composer(cx);
         }
         let cancel = CancellationToken::default();
         let turn = Turn {
@@ -335,13 +370,44 @@ impl Workspace {
                     cx.listener(move |v, _, _, cx| v.turn(Action::Resume(id.clone()), cx)),
                 ));
         }
-        for (kind, text) in &chat.messages {
+        for (msg, (kind, text)) in chat.messages.iter().enumerate() {
             body = body.child(
                 div()
                     .flex_none()
                     .when(kind == "user", |d| d.ml_6().p_3().bg(t.raised).rounded_lg())
                     .child(text.clone()),
             );
+            if let Some(series) = &self.series {
+                let words = text.split_whitespace().collect::<Vec<_>>();
+                for (i, pair) in words.windows(2).enumerate() {
+                    if let Some(ep) = series
+                        .snapshot
+                        .episodes
+                        .iter()
+                        .find(|ep| ep.id == pair[0].trim_start_matches('@'))
+                        && let Some(n) = pair[1]
+                            .strip_prefix('#')
+                            .and_then(|s| s.trim_end_matches([',', '.']).parse::<usize>().ok())
+                        && let Some(index) = n.checked_sub(1)
+                        && let Some(path) = ep
+                            .original
+                            .clone()
+                            .or_else(|| ep.source.as_ref().map(|e| e.path().to_owned()))
+                    {
+                        body = body.child(
+                            button(
+                                t,
+                                ("ref", msg * 100000 + i),
+                                format!("{} · #{n} →", ep.id),
+                                true,
+                            )
+                            .on_click(
+                                cx.listener(move |v, _, _, cx| v.jump_path(&path, index, cx)),
+                            ),
+                        );
+                    }
+                }
+            }
         }
         if !idle {
             body = body.child(div().text_color(t.accent).child(chat.activity.clone()));
@@ -372,6 +438,31 @@ impl Workspace {
                     .child(p.reason.clone())
                     .child(p.operation.join("\n")),
             );
+            for (i, change) in review.changes.iter().enumerate() {
+                let path = change.path.clone();
+                let index = change.index;
+                body = body.child(
+                    column()
+                        .flex_none()
+                        .p_2()
+                        .gap_1()
+                        .rounded_md()
+                        .bg(t.raised)
+                        .child(
+                            button(
+                                t,
+                                ("cue", i),
+                                format!("{} · #{} · {}", path.display(), change.id, change.time),
+                                true,
+                            )
+                            .on_click(
+                                cx.listener(move |v, _, _, cx| v.jump_path(&path, index, cx)),
+                            ),
+                        )
+                        .child(div().text_color(t.danger).child(change.before.clone()))
+                        .child(div().text_color(t.accent).child(change.after.clone())),
+                );
+            }
             for patch in &review.patches {
                 for line in patch.lines() {
                     body = body.child(
@@ -467,6 +558,12 @@ impl Workspace {
                         ),
                     )
                 })
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(t.muted)
+                        .child("@S01E01 · @Issues · @Glossary   /   Ctrl+Enter to send"),
+                )
                 .child(chat.input.clone())
                 .child(
                     row()

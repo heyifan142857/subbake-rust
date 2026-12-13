@@ -962,7 +962,17 @@ fn approval_operation(tool_name: &str, arguments: &serde_json::Value) -> String 
 
 /// A read-only snapshot of the plan shown to the desktop user.
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CueChange {
+    pub path: PathBuf,
+    pub index: usize,
+    pub id: String,
+    pub time: String,
+    pub before: String,
+    pub after: String,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApprovalReview {
+    pub changes: Vec<CueChange>,
     pub prompt: ApprovalPrompt,
     pub patches: Vec<String>,
     files: Vec<(PathBuf, crate::guard::FileState)>,
@@ -975,6 +985,7 @@ impl AgentEngine {
         let mut review = ApprovalReview {
             prompt,
             patches: Vec::new(),
+            changes: vec![],
             files: Vec::new(),
         };
         if let Some(session) = &self.session {
@@ -994,6 +1005,9 @@ impl AgentEngine {
                     && let Some(patch) = args["patch"].as_str()
                 {
                     review.patches.push(patch.to_owned());
+                    review
+                        .changes
+                        .extend(crate::patch::preview(patch, &self.guard).unwrap_or_default());
                     for line in patch.lines() {
                         for prefix in ["*** Update File: ", "*** Add File: ", "*** Delete File: "] {
                             if let Some(path) = line.strip_prefix(prefix) {
