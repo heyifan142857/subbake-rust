@@ -217,7 +217,7 @@ impl Workspace {
                 self.chat = agent::Chat::new(cx);
                 self.attach(series, cx)
             }
-            Outcome::Episode(path, result) => self.record(path, result, cx),
+            Outcome::Episode(result) => self.record(*result, cx),
             Outcome::Opened(doc) => {
                 self.chat = agent::Chat::new(cx);
                 self.series = None;

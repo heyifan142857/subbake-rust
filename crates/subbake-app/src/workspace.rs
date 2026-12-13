@@ -42,6 +42,8 @@ impl EpisodeSource {
 }
 #[derive(Clone, Default, Debug, Serialize, Deserialize)]
 pub struct Episode {
+    #[serde(default)]
+    pub approximate: bool,
     pub id: EpisodeId,
     pub season: u32,
     pub number: u32,
@@ -217,10 +219,11 @@ impl Workspace {
         rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive)
             .map_err(|_| invalid("Workspace already open"))?;
         let mut snapshot: WorkspaceSnapshot = read(&dir.join("workspace-state.json"))?;
-        let settings: WorkspaceSettings = read(&dir.join("workspace.toml"))?;
+        let mut settings: WorkspaceSettings = read(&dir.join("workspace.toml"))?;
         if settings.version.is_some_and(|v| v != 1) {
             return Err(invalid("Unsupported workspace version"));
         }
+        settings.version = Some(1);
         let mut files = Vec::new();
         discover(&root, &root, &mut files, cx)?;
         files.sort();
@@ -264,6 +267,7 @@ impl Workspace {
                     .as_ref()
                     .is_some_and(|s| ep.choices.contains(s))
             {
+                ep.approximate = saved.approximate;
                 ep.state = saved.state;
                 ep.output = saved.output;
                 ep.original = saved.original;
@@ -275,6 +279,10 @@ impl Workspace {
                                 .components()
                                 .all(|c| matches!(c, std::path::Component::Normal(_)))
                             || !root.join(p).is_file()
+                            || !root
+                                .join(p)
+                                .canonicalize()
+                                .is_ok_and(|path| path.starts_with(root.join(OUTPUT)))
                     }) {
                         *path = None;
                     }
@@ -349,6 +357,11 @@ impl SpeechOptions {
         s.approximate = self.approximate;
     }
 }
+pub struct JobResult {
+    pub original: PathBuf,
+    pub translation: TranslationResult,
+    pub approximate: bool,
+}
 pub struct JobRequest {
     pub speech: SpeechOptions,
     pub root: PathBuf,
@@ -356,11 +369,15 @@ pub struct JobRequest {
     pub settings: ResolvedSettings,
 }
 impl JobRequest {
-    pub fn run(mut self, cx: &TaskContext) -> AppResult<(PathBuf, TranslationResult)> {
+    pub fn run(mut self, cx: &TaskContext) -> AppResult<JobResult> {
+        let mut approximate = false;
         let source = self
             .episode
             .source
             .ok_or_else(|| invalid("Select a source first"))?;
+        if !self.episode.choices.contains(&source) {
+            return Err(invalid("Unknown episode source"));
+        }
         let input = self.root.join(source.path());
         if !input.canonicalize()?.starts_with(&self.root) {
             return Err(invalid("Source outside workspace"));
@@ -378,7 +395,10 @@ impl JobRequest {
             .root
             .join(".subbake")
             .join(format!("season-{}", self.episode.season));
-        self.settings.storage.runtime_dir = Some(runtime.clone());
+        if self.root.join(".subbake").is_symlink() || runtime.is_symlink() {
+            return Err(invalid("Unsafe runtime directory"));
+        }
+        self.settings.storage.runtime_dir = Some(runtime);
         let glossary = self
             .root
             .join(".subbake/glossary")
@@ -428,7 +448,7 @@ impl JobRequest {
                     let mut settings = crate::transcription::TranscriptionSettings::default();
                     crate::transcription::apply_asr_configuration(&mut settings, &self.settings);
                     self.speech.apply(&mut settings);
-                    crate::transcription::transcribe(
+                    let transcript = crate::transcription::transcribe(
                         crate::transcription::TranscriptionRequest {
                             media_path: extracted,
                             output_path: Some(dest.clone()),
@@ -438,8 +458,12 @@ impl JobRequest {
                         QualityGate::Never,
                         cx,
                     )?;
+                    approximate = transcript.report.fallback_count() > 0;
                 }
                 let final_path = dir.join(format!("{name}.source.srt"));
+                if final_path.is_symlink() {
+                    return Err(invalid("Unsafe transcript path"));
+                }
                 if final_path.exists() {
                     if fs::read(&dest)? != fs::read(&final_path)? {
                         return Err(invalid("Conflicting source output"));
@@ -465,6 +489,9 @@ impl JobRequest {
                 .unwrap_or("srt")
         });
         let output = dir.join(format!("{name}.{suffix}.{ext}"));
+        if output.is_symlink() || output.try_exists()? {
+            return Err(invalid("Output already exists. Move it before retrying."));
+        }
         let result = translate(
             TranslationRequest {
                 input_path: original.clone(),
@@ -477,7 +504,11 @@ impl JobRequest {
             QualityGate::Never,
             cx,
         )?;
-        Ok((original, result))
+        Ok(JobResult {
+            original,
+            translation: result,
+            approximate,
+        })
     }
 }
 
@@ -520,6 +551,37 @@ mod tests {
         let w = Workspace::open(&moved, &cx)?;
         assert_eq!(w.snapshot.queue.pending, ["S01E03", "S01E02"]);
         assert!(!w.snapshot.queue.enabled);
+        Ok(())
+    }
+    #[test]
+    fn mock_job_protects_sources_and_published_outputs() -> AppResult<()> {
+        let tmp = tempfile::tempdir()?;
+        let source = tmp.path().join("S02E01.en.srt");
+        let content = "1\n00:00:01,000 --> 00:00:03,000\nHello!\n";
+        fs::write(&source, content)?;
+        let cx = TaskContext::default();
+        let w = Workspace::open(tmp.path(), &cx)?;
+        let settings = crate::configuration::ConfigFile::parse("version = 4")?
+            .resolve(None, Default::default())?
+            .0;
+        let job = || JobRequest {
+            speech: SpeechOptions::default(),
+            root: w.root.clone(),
+            episode: w.snapshot.episodes[0].clone(),
+            settings: settings.clone(),
+        };
+        let output = job()
+            .run(&cx)?
+            .translation
+            .outcome
+            .output_path
+            .expect("published");
+        assert!(output.starts_with(w.root.join("SubBake Output/Season 02")));
+        assert!(fs::read_to_string(&output)?.contains("MOCK"));
+        fs::write(&output, "protected")?;
+        assert!(job().run(&cx).is_err());
+        assert_eq!(fs::read_to_string(output)?, "protected");
+        assert_eq!(fs::read_to_string(source)?, content);
         Ok(())
     }
     #[test]

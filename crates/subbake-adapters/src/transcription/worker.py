@@ -5,6 +5,7 @@ import sys
 
 reply = sys.stdout
 sys.stdout = sys.stderr
+import numpy as np
 import soundfile as sf
 import torch
 from qwen_asr import Qwen3ASRModel
@@ -24,6 +25,9 @@ def recognize(model, req, precise):
     audio, rate = sf.read(req["audio"], dtype="float32")
     if audio.ndim > 1:
         audio = audio.mean(axis=1)
+    lo, hi = req["core_ms"]
+    start_sample = lo * rate // 1000
+    end_sample = hi * rate // 1000 if hi else len(audio)
     lang = req["language"]
     forced = None if lang == "auto" else names[lang]
     if precise and not forced:
@@ -45,17 +49,38 @@ def recognize(model, req, precise):
             offsets.append(start if offsets else 0)
             pos = start + len(word.text)
         offsets.append(len(text))
+        # A forced alignment can extend a short function word across a long
+        # pause. Clip only sustained, near-silent margins inside its span.
+        spans = []
+        for word in words:
+            start, end = word.start_time, word.end_time
+            if end - start > 0.8:
+                part = audio[round(start*rate):round(end*rate)]
+                voiced = np.flatnonzero(np.abs(part) > 0.003)
+                if len(voiced):
+                    if voiced[-1] < len(part) - rate*0.5:
+                        end = start + (voiced[-1].item()+1)/rate + 0.04
+                    if voiced[0] > rate*0.5:
+                        start += voiced[0].item()/rate - 0.04
+            spans.append((start, end))
         # Separate word ownership from chunk edges before Rust segmentation.
         tokens = []
-        for i, word in enumerate(words):
-            tokens.append(dict(text=text[offsets[i]:offsets[i+1]], timing=span(word.start_time, word.end_time)))
-            if i+1 == len(words) or word.end_time - tokens[0]["timing"]["start_ms"]/1000 >= 5 or word.end_time < 2 <= words[i+1].start_time:
+        for i, (start, end) in enumerate(spans):
+            tokens.append(dict(text=text[offsets[i]:offsets[i+1]], timing=span(start, end)))
+            boundary = i+1 == len(words)
+            if not boundary:
+                following_start, following_end = spans[i+1]
+                midpoint = (start + end) * 500
+                next_midpoint = (following_start + following_end) * 500
+                boundary = any(midpoint < cut <= next_midpoint for cut in (lo, hi))
+                boundary |= following_start - end >= 0.7
+            if boundary or end - tokens[0]["timing"]["start_ms"]/1000 >= 5:
                 segments.append(dict(text="".join(t["text"] for t in tokens), tokens=tokens,
                                      timing=dict(start_ms=tokens[0]["timing"]["start_ms"], end_ms=tokens[-1]["timing"]["end_ms"])))
                 tokens = []
     else:
-        for i in range(0, len(audio), rate*6):
-            part = audio[i:i+rate*6]
+        for i in range(start_sample, end_sample, rate*6):
+            part = audio[i:min(i+rate*6, end_sample)]
             r = model.transcribe(audio=(part, rate), language=forced)[0]
             if r.text.strip():
                 lang = codes.get(r.language, lang)

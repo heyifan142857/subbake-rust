@@ -631,7 +631,7 @@ mod tests {
             translator = "remote"
 
             [profiles.work.transcription]
-            model = "large-v3-turbo"
+            model = "qwen3-asr-1.7b"
 
             [profiles.work.storage]
             asr_models_dir = "/opt/qwen/models"
@@ -651,7 +651,7 @@ mod tests {
         assert_eq!(field(ConfigFieldId::ProviderModel).value, "translator-v1");
         assert_eq!(
             field(ConfigFieldId::TranscriptionModel).value,
-            "large-v3-turbo"
+            "qwen3-asr-1.7b"
         );
         assert_eq!(field(ConfigFieldId::AsrModelsDir).value, "/opt/qwen/models");
     }

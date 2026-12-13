@@ -8,7 +8,7 @@ SubBake supports Linux only.
 ## Public preview baseline
 
 - Configuration files use `version = 4`. Older pre-release configuration
-  versions are rejected with an explicit error instead of being reinterpreted.
+  versions require explicit migration. Use `sbake config migrate --config PATH` for v3.
 - Translation model-output repair uses `translation.model_repair` and
   `translation.model_repair_attempts`; the former `agent` names are not accepted.
 - Translation modes are `economy`, `turbo`, and `cinema` and are selected with
@@ -19,7 +19,7 @@ SubBake supports Linux only.
 ## Transcription contract changes after alpha.1
 
 - Qwen3-ASR uses a local Python 3.12 worker and a versioned JSON Lines protocol.
-  direct SRT/VTT output is no longer the recognition interchange format.
+  Direct SRT/VTT output is no longer the recognition interchange format.
 - `transcription.language` defaults to `Auto`; an explicit CLI/tool Auto wins
   over a profile language. `transcription.segmentation` defaults to `smart`.
 - `filter_hallucinations` and the matching CLI switches are removed without

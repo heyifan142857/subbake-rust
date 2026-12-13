@@ -1515,7 +1515,7 @@ mod tests {
         ));
         std::fs::write(
             &path,
-            "version = 4\n[defaults.transcription]\nmodel = \"small-q8_0\"\n",
+            "version = 4\n[defaults.transcription]\nmodel = \"qwen3-asr-0.6b\"\n",
         )
         .expect("write config");
         let config = path.to_string_lossy().into_owned();
@@ -1531,13 +1531,13 @@ mod tests {
             "--config".to_owned(),
             config,
             "--model".to_owned(),
-            "medium".to_owned(),
+            "qwen3-asr-1.7b".to_owned(),
         ])
         .expect("parse CLI model override");
         let _ = std::fs::remove_file(path);
 
-        assert_eq!(configured.settings.model.as_deref(), Some("small-q8_0"));
-        assert_eq!(overridden.settings.model.as_deref(), Some("medium"));
+        assert_eq!(configured.settings.model.as_deref(), Some("qwen3-asr-0.6b"));
+        assert_eq!(overridden.settings.model.as_deref(), Some("qwen3-asr-1.7b"));
     }
 
     #[test]

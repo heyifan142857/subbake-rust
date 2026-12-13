@@ -2,10 +2,10 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value as JsonValue;
 use subbake_adapters::{
-    BatchTranslationRequest, ConfigFile, MultipleModelPolicy, ResolvedSettings, RuntimeReusePolicy,
-    SettingsOverrides, SubtitleEditRequest, TranscriptionFormat, TranscriptionRequest,
-    TranscriptionSettings, TranslationRequest, format_diagnostic_report,
-    is_supported_subtitle_container_path, is_supported_subtitle_path,
+    BatchTranslationRequest, ConfigFile, ResolvedSettings, RuntimeReusePolicy, SettingsOverrides,
+    SubtitleEditRequest, TranscriptionFormat, TranscriptionRequest, TranscriptionSettings,
+    TranslationRequest, format_diagnostic_report, is_supported_subtitle_container_path,
+    is_supported_subtitle_path,
 };
 use subbake_core::diagnostics::diagnose_text;
 use subbake_core::formats::{normalize_format, supported_format_from_path};
@@ -299,7 +299,7 @@ pub(crate) fn execute_adapter_tool_with_services(
             if let Some(resolved) = resolved_settings {
                 subbake_adapters::apply_asr_configuration(&mut settings, resolved);
             }
-            settings.multiple_model_policy = MultipleModelPolicy::PreferRanked;
+
             if let Some(language) = optional_argument(args, "language") {
                 let normalized = normalize_language(language, true).map_err(|error| {
                     AgentError::InvalidInput {

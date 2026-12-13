@@ -620,6 +620,8 @@ static COMMAND_SPECS: &[CommandSpec] = &[
             "--overwrite",
             "--language",
             "--model",
+            "--device",
+            "--approximate",
             "--format",
             "--sidecar",
             "--normalize-transcript",

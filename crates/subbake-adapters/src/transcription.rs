@@ -53,20 +53,12 @@ pub struct TranscriptionSettings {
     pub approximate: bool,
     pub asr_models_dir: Option<PathBuf>,
     pub runtime_dir: Option<PathBuf>,
-    pub multiple_model_policy: MultipleModelPolicy,
     pub segmentation: Option<Segmentation>,
     pub filter_silence_markers: Option<bool>,
     pub use_cache: bool,
     pub resume: bool,
     pub normalize_text: Option<bool>,
     pub speaker_labels: Option<bool>,
-}
-
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub enum MultipleModelPolicy {
-    #[default]
-    RequireExplicit,
-    PreferRanked,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -137,7 +129,6 @@ impl Default for TranscriptionSettings {
             approximate: false,
             asr_models_dir: None,
             runtime_dir: None,
-            multiple_model_policy: MultipleModelPolicy::RequireExplicit,
             segmentation: None,
             filter_silence_markers: None,
             use_cache: true,
@@ -420,7 +411,7 @@ pub(crate) fn transcribe_media_incremental_with_progress(
         )));
     }
     let version = format!(
-        "qwen-asr-0.0.6-v1-90s-2s-{folder}-{}-{:?}-{}",
+        "qwen-asr-0.0.6-v4-90s-2s-{folder}-{}-{:?}-{}",
         request.settings.device,
         qwen::aligner(&model_path, &request.settings),
         include_str!("models.json")
@@ -655,7 +646,7 @@ fn transcribe_prepared_audio_incremental(
 )> {
     let language = SpokenLanguage::parse(language.unwrap_or("Auto"))?;
     let duration_ms = prepared_audio.duration_ms();
-    let chunks = duration_ms.map(transcription_chunks).unwrap_or_else(|| {
+    let mut chunks = duration_ms.map(transcription_chunks).unwrap_or_else(|| {
         vec![TranscriptionChunk {
             input_start_ms: 0,
             input_end_ms: 0,
@@ -664,6 +655,9 @@ fn transcribe_prepared_audio_incremental(
         }]
     });
     let long_audio = chunks.len() > 1;
+    if long_audio {
+        prefer_silence(prepared_audio.path(), &mut chunks)
+    }
     let temporary_root = settings
         .runtime_dir
         .clone()
@@ -714,6 +708,7 @@ fn transcribe_prepared_audio_incremental(
                     fs::copy(prepared_audio.path(), &audio_path)?;
                 }
                 let recognition = qwen::Qwen {
+                    chunk,
                     binary,
                     model: model_path,
                     settings,
@@ -1417,7 +1412,66 @@ fn is_wav_ext(path: &Path) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case("wav"))
 }
 
+// Probe only a narrow window around each cut. If there is a sustained
+// pause, keep overlap within that pause so neither recognizer hears a
+// fragment of the other sentence. Otherwise retain both context windows.
+fn prefer_silence(path: &Path, chunks: &mut [TranscriptionChunk]) {
+    let Some((mut file, _, 32_000, true)) = wav_info(path) else {
+        return;
+    };
+    let Ok(offset) = file.stream_position() else {
+        return;
+    };
+    let mut samples = vec![0u8; 6 * 32_000];
+    for i in 1..chunks.len() {
+        let boundary = chunks[i].core_start_ms;
+        let start = boundary.saturating_sub(3000);
+        if file.seek(SeekFrom::Start(offset + start * 32)).is_err() {
+            return;
+        }
+        let length = ((chunks[i].core_end_ms - start) * 32).min(samples.len() as u64) as usize;
+        if file.read_exact(&mut samples[..length]).is_err() {
+            return;
+        }
+        let mut longest = 0;
+        let mut end = 0;
+        let mut run = 0;
+        for (index, block) in samples[..length].as_chunks::<640>().0.iter().enumerate() {
+            if block
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .all(|bytes| i16::from_le_bytes([bytes[0], bytes[1]]).unsigned_abs() < 80)
+            {
+                run += 1;
+                if run > longest {
+                    longest = run;
+                    end = index as u64 + 1;
+                }
+            } else {
+                run = 0;
+            }
+        }
+        if longest < 25 {
+            continue;
+        }
+        let cut = start + end * 20 - longest * 10;
+        if cut + 500 > chunks[i].core_end_ms {
+            continue;
+        }
+        let overlap = (longest * 5).min(TRANSCRIPTION_OVERLAP_MS);
+        chunks[i - 1].core_end_ms = cut;
+        chunks[i - 1].input_end_ms = cut + overlap;
+        chunks[i].core_start_ms = cut;
+        chunks[i].input_start_ms = cut - overlap;
+    }
+}
+
 fn wav_duration_ms(path: &Path) -> Option<u64> {
+    wav_info(path).map(|(_, duration, _, _)| duration)
+}
+fn wav_info(path: &Path) -> Option<(fs::File, u64, u64, bool)> {
+    let mut pcm = false;
     let mut file = fs::File::open(path).ok()?;
     let mut header = [0_u8; 12];
     file.read_exact(&mut header).ok()?;
@@ -1433,13 +1487,14 @@ fn wav_duration_ms(path: &Path) -> Option<u64> {
             b"fmt " if chunk_size >= 12 => {
                 let mut format = [0_u8; 12];
                 file.read_exact(&mut format).ok()?;
+                pcm = format[..8] == [1, 0, 1, 0, 128, 62, 0, 0];
                 byte_rate = Some(u32::from_le_bytes(format[8..12].try_into().ok()?) as u64);
                 file.seek(SeekFrom::Current((chunk_size - 12) as i64))
                     .ok()?;
             }
             b"data" => {
                 let rate = byte_rate.filter(|rate| *rate > 0)?;
-                return Some(chunk_size.saturating_mul(1_000) / rate);
+                return Some((file, chunk_size.saturating_mul(1_000) / rate, rate, pcm));
             }
             _ => {
                 file.seek(SeekFrom::Current(chunk_size as i64)).ok()?;
@@ -1741,8 +1796,20 @@ mod tests {
         bytes.extend_from_slice(b"data");
         bytes.extend_from_slice(&32_000_u32.to_le_bytes());
         bytes.resize(bytes.len() + 32_000, 0);
-        fs::write(&path, bytes).expect("write wav");
+        fs::write(&path, &bytes).expect("write wav");
         assert_eq!(wav_duration_ms(&path), Some(1_000));
+        let duration = 96 * 32_000u32;
+        bytes[4..8].copy_from_slice(&(duration + 36).to_le_bytes());
+        bytes[40..44].copy_from_slice(&duration.to_le_bytes());
+        bytes.resize(44 + duration as usize, 127);
+        bytes[44 + 88 * 32_000..44 + 90 * 32_000].fill(0);
+        fs::write(&path, bytes).expect("long wav");
+        let mut chunks = transcription_chunks(96_000);
+        prefer_silence(&path, &mut chunks);
+        assert_eq!(chunks[0].core_end_ms, 89_000);
+        assert_eq!(chunks[1].core_start_ms, 89_000);
+        assert!(chunks[1].input_start_ms < chunks[0].input_end_ms);
+        assert_eq!(chunks[1].core_end_ms, 96_000);
         let _ = fs::remove_dir_all(root);
     }
 

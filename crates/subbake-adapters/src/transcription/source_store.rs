@@ -64,7 +64,7 @@ impl SourceStore {
         descriptor: &super::TranscriptionChunkDescriptor,
         long_audio: bool,
     ) -> PathBuf {
-        self.root.join(key(&serde_json::json!({ "identity": self.identity, "chunk": descriptor, "max_context": if long_audio { Some(0) } else { None } }))).join("raw.json")
+        self.root.join(key(&serde_json::json!({ "identity": self.identity, "chunk": descriptor, "overlapping": long_audio }))).join("raw.json")
     }
 
     pub fn segmented_path(

@@ -82,9 +82,9 @@ pub use settings::{
 };
 pub use subbake_core::ports::BatchShardKind;
 pub use transcription::{
-    MultipleModelPolicy, TranscriptionCleanupStats, TranscriptionFormat, TranscriptionOutcome,
-    TranscriptionRequest, TranscriptionSettings, apply_asr_configuration, apply_asr_storage,
-    transcribe_media, transcribe_media_cancellable, transcribe_media_cancellable_with_progress,
+    TranscriptionCleanupStats, TranscriptionFormat, TranscriptionOutcome, TranscriptionRequest,
+    TranscriptionSettings, apply_asr_configuration, apply_asr_storage, transcribe_media,
+    transcribe_media_cancellable, transcribe_media_cancellable_with_progress,
     transcribe_media_cancellable_with_progress_and_quality,
 };
 pub use translation::{

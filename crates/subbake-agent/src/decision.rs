@@ -1246,7 +1246,7 @@ impl AgentEngine {
             .transcription
             .model
             .as_deref()
-            .unwrap_or("auto-select-installed");
+            .unwrap_or("qwen3-asr-0.6b");
         Ok(format!(
             "translation: source={}, target={}, provider={}, model={}, format={}, bilingual={}, bilingual_order={}, preserve_names={}, preserve_source_container={}, dry_run={}\ntranscription: provider=qwen3_asr, model={}, language=Auto, format=srt",
             source_language,

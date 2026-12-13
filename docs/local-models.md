@@ -33,3 +33,14 @@ QA returned zero errors and warnings for all three sets. The respective
 chrF scores were 0.498, 0.441 and 0.721. Each comparison produced 10 major
 and 10 minor mechanical findings. The synthetic references omit ASS wrappers
 added at benchmark time. Use the direct tag comparison for preservation.
+
+## Chunk boundary regression
+
+A 96 s, 16 kHz mono test placed sixteen espeak-ng announcements 6 s
+apart, with the final one starting at 90 s. The fixed cut dropped the
+article at the start of the last announcement. After moving the boundary
+into a nearby pause and checking token ownership, concatenated output
+matched all sixteen input sentences in order. CPU inference took 33.4 s.
+The final SRT contained 19 cues and QA reported zero errors and 16 warnings.
+Some short words still form separate cues. This test covers one synthetic
+English track, with no music, crosstalk or speaker changes.

@@ -30,7 +30,7 @@ pub enum Outcome {
     Models(Vec<ModelInstallState>),
     Transcribed(Box<Document>, bool),
     Series(Box<subbake_app::workspace::Workspace>),
-    Episode(PathBuf, Box<TranslationResult>),
+    Episode(Box<subbake_app::workspace::JobResult>),
     Config(Box<Configuration>),
     Opened(Box<Document>),
     Confirm(Box<TranslationRequest>),
@@ -92,10 +92,7 @@ impl Command {
                 let file = configuration::save(&path, *change)?;
                 Ok(Outcome::Config(Box::new(Configuration::new(path, file))))
             }
-            Self::Episode(job) => {
-                let (path, result) = job.run(cx)?;
-                Ok(Outcome::Episode(path, Box::new(result)))
-            }
+            Self::Episode(job) => Ok(Outcome::Episode(Box::new(job.run(cx)?))),
             Self::Open(path) if path.is_dir() => Ok(Outcome::Series(Box::new(
                 subbake_app::workspace::Workspace::open(&path, cx)?,
             ))),

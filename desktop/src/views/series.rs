@@ -1,7 +1,6 @@
 use super::*;
 use subbake_app::{
     queue::JobState,
-    translation::TranslationResult,
     workspace::{EpisodeSource, JobRequest, Workspace as Series, WorkspaceSettings},
 };
 impl Workspace {
@@ -193,8 +192,7 @@ impl Workspace {
     }
     pub(super) fn record(
         &mut self,
-        path: PathBuf,
-        result: Box<TranslationResult>,
+        job: subbake_app::workspace::JobResult,
         cx: &mut Context<Self>,
     ) {
         let Some(s) = &mut self.series else { return };
@@ -206,6 +204,9 @@ impl Workspace {
         else {
             return;
         };
+        let path = job.original;
+        let result = job.translation;
+        ep.approximate = job.approximate;
         let Some(out) = &result.outcome.output_path else {
             self.session.error = Some("No output written".into());
             return;
@@ -215,7 +216,7 @@ impl Workspace {
         ep.state = JobState::Completed;
         if a.current == a.queue.running {
             if let Some(d) = &mut self.session.document {
-                d.result = Some(*result)
+                d.result = Some(result)
             } else {
                 self.preview_episode(cx)
             }
@@ -299,6 +300,7 @@ impl Workspace {
                 JobState::Pending if queued => "Queued",
                 JobState::Pending => "Ready",
                 JobState::Running => "Running",
+                JobState::Completed if ep.approximate => "Done · Approximate timing",
                 JobState::Completed => "Done",
                 JobState::Failed(_) => "Failed",
                 JobState::Cancelled => "Cancelled",
