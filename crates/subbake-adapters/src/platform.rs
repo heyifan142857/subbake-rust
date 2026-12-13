@@ -56,16 +56,6 @@ impl CapabilitySet {
     pub const fn supports_command_sandbox(self) -> bool {
         matches!(self.operating_system, OperatingSystem::Linux)
     }
-
-    pub const fn has_prebuilt_whisper(self) -> bool {
-        matches!(
-            (self.operating_system, self.architecture),
-            (
-                OperatingSystem::Linux,
-                Architecture::X86_64 | Architecture::Aarch64
-            )
-        )
-    }
 }
 
 /// Native home/config path resolution shared by configuration and destructive
@@ -304,7 +294,6 @@ mod tests {
         let linux = CapabilitySet::from_target("linux", "aarch64");
 
         assert!(linux.supports_command_sandbox());
-        assert!(linux.has_prebuilt_whisper());
     }
 
     #[cfg(unix)]

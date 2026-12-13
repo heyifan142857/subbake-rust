@@ -14,7 +14,7 @@ breaking changes when they are called out in advance.
 - Upgrade agent sessions to version 3 with mandatory undo fingerprints and
   explicit plan execution state. Drop version 1/2 session and legacy undo readers
   without migration; old sessions are hidden from discovery and cannot resume.
-- Use whisper.cpp full JSON as the recognition contract and share stable source
+- Use structured JSON as the recognition contract and share stable source
   cues across Economy, Turbo, and Cinema. Raw recognition and segmented-source
   caches are mode-independent; older media pipeline shards are not reused.
 - Replace `transcription.filter_hallucinations` and its CLI switches with
@@ -93,7 +93,7 @@ breaking changes when they are called out in advance.
 - Rust subtitle translation and transcription CLI with an interactive terminal agent.
 - SRT, VTT, ASS/SSA, TTML/DFXP, and TXT translation support.
 - Text and bitmap subtitle handling for supported media containers.
-- Local whisper.cpp installation, model management, and transcription.
+- Local speech runtime installation, model management, and transcription.
 - Economy, Turbo, and Cinema translation policies.
 - Translation memory, glossary, resumable runtime state, quality checks, and safe editing.
 - A Linux x64 GNU release archive with a SHA-256 checksum and build provenance.

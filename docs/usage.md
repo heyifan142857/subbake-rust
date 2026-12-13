@@ -9,7 +9,7 @@ SubBake has five primary workflows:
 
 1. Translate subtitle or text files.
 2. Translate an existing text or bitmap subtitle stream inside a media container.
-3. Transcribe audio or video with local whisper.cpp.
+3. Transcribe audio or video with local Qwen3-ASR.
 4. Safely refine a translated subtitle with deterministic validation and a
    previewable line diff.
 5. Run an interactive terminal agent that can inspect a project and invoke the
@@ -37,8 +37,8 @@ tar -xzf "$archive"
 install -Dm755 "subbake-v${release_version}-${release_target}/sbake" "$HOME/.local/bin/sbake"
 ```
 
-The archive does not include FFmpeg, bubblewrap, Tesseract, whisper.cpp or
-Whisper models.
+The archive does not include FFmpeg, bubblewrap, Tesseract, Qwen3-ASR or
+speech recognition models.
 
 ### Install from source
 
@@ -137,7 +137,7 @@ for more language packages.
 
 SubBake supports Linux only. Arbitrary FFmpeg codec builds are outside the current compatibility
 guarantee. Platform bug reports should include the OS version, CPU architecture,
-terminal, FFmpeg and whisper.cpp versions, and the smallest reproducing command.
+terminal, FFmpeg and Qwen3-ASR versions, and the smallest reproducing command.
 
 ## Configuration
 
@@ -164,7 +164,7 @@ Backend names and profile names are local identifiers. They do not select a
 wire protocol; set `api_format` explicitly for every non-mock backend.
 
 ```toml
-version = 3
+version = 4
 default_profile = "standard"
 
 [defaults.translation]
@@ -213,8 +213,6 @@ target_language = "English"
 model = "base"
 
 [profiles.local-transcription.storage]
-whisper_binary_path = "/path/to/whisper-cli"
-whisper_models_dir = "/path/to/whisper-models"
 ```
 
 Supported `api_format` values are:
@@ -551,28 +549,19 @@ sbake batch ./subtitles --retry-failed /path/to/batch-manifest.json
 Batch runs keep a manifest and can continue after individual file failures
 unless `--fail-fast` is used.
 
-## whisper.cpp management
+## Local speech models
 
-SubBake can manage whisper.cpp and its models, or use an existing installation.
-
-```bash
-sbake whisper status
-sbake whisper versions
-sbake whisper install --variant cpu
-sbake whisper model list
-sbake whisper model base
-sbake whisper update
-```
-
-Supported build variants are `cpu`, `cuda`, `vulkan`, and `openblas`.
-Use `--bin`, `--models-dir`, and `--runtime-dir` to override managed locations.
-
-Remove the managed installation with `uninstall`; use `--keep-models` when
-model files should remain available:
+Install uv, FFmpeg and Python 3. The installer creates an isolated Python 3.12 CPU runtime. Use SUBBAKE_ASR_PYTHON for a preconfigured CUDA environment and SUBBAKE_MODELS to override the snapshot directory. See [local model tests](local-models.md).
 
 ```bash
-sbake whisper uninstall --keep-models
+sbake models list
+sbake models install qwen3-asr-0.6b
+sbake models install qwen3-forced-aligner-0.6b
+sbake models verify qwen3-asr-0.6b
+sbake models uninstall qwen3-asr-0.6b
 ```
+
+Use `sbake config migrate --config PATH` to back up and migrate a v3 configuration.
 
 ## Transcription
 
@@ -582,7 +571,7 @@ Transcribe media without translation:
 sbake transcribe interview.mp4 \
   --language English \
   --segmentation smart \
-  --model base \
+  --model qwen3-asr-0.6b --device auto \
   --format srt \
   --output interview.srt
 ```
@@ -608,14 +597,13 @@ filter_silence_markers = true
 language = "en"
 ```
 
-SubBake reads whisper.cpp's full JSON, retaining segment text and available token
-timestamps/probabilities. `smart` deterministically splits within original segments
+Qwen3-ASR returns text and optional token timestamps. Use `--approximate` to skip alignment. The smart segmentation policy splits within segments
 at safe word boundaries using pauses, sentence endings, duration, and Unicode
 text length. It never asks a translation model to invent source timestamps.
 Token timestamps are estimates, not forced alignment: if text or timing cannot
 be aligned safely, the entire original segment is retained and the fallback
 reason is reported. `--segmentation segment` keeps original segment boundaries.
-Neither strategy can recover speech already missing from Whisper's recognition.
+Neither strategy can recover speech already missing from speech recognition's recognition.
 
 Recognition JSON and derived stable cues are cached separately beneath the
 runtime root's `cache/transcription/`. Changing segmentation reuses raw JSON;
@@ -627,7 +615,7 @@ source artifacts; either flag alone disables only its respective layer.
 boundary overlaps, and paths to retained raw JSON. In the `sources` array, entry N corresponds to
 stable cue ID `c{chunk:04}-{N:06}` before optional marker cleanup.
 
-Use an existing timed sidecar instead of running whisper.cpp:
+Use an existing timed sidecar instead of running Qwen3-ASR:
 
 ```bash
 sbake transcribe interview.mp4 \
@@ -658,8 +646,7 @@ sbake pipeline lecture.mp4 \
 ```
 
 `pipeline` accepts translation options plus transcription-specific flags such
-as `--transcribe-format`, `--sidecar`, `--whisper-bin`, and
-`--whisper-models-dir`. Use `--transcribe-segmentation smart|segment` to select
+as `--transcribe-format`, `--sidecar`, and `--device`. Use `--transcribe-segmentation smart|segment` to select
 source segmentation. Existing subtitle/sidecar input retains its cue boundaries.
 
 All three translation modes consume the same stable source cues (IDs, text,
@@ -699,7 +686,7 @@ also blocks readability findings. A failed gate leaves the requested output
 unpublished, while JSON results include the QA report for successful runs.
 
 Transcription post-processing normalizes repeated whitespace and spaces before
-punctuation by default. It also recognizes Whisper-style prefixes such as
+punctuation by default. It also recognizes speech recognition-style prefixes such as
 `[SPEAKER_01]`, preserves the visible label, and records it as structured
 speaker metadata for translation context. Use `--no-normalize-transcript` or
 `--no-speaker-labels` to disable either behavior; profile configuration accepts
@@ -825,11 +812,9 @@ arguments may be retained by shell history or process inspection.
 streams that Tesseract can OCR. Select the correct stream with
 `--subtitle-stream`; use `pipeline` only when speech transcription is required.
 
-### Transcription cannot find whisper.cpp or a model
+### Transcription cannot find a model
 
-Run `sbake whisper status`. Install managed assets, configure
-`whisper_binary_path` and `whisper_models_dir`, or pass `--whisper-bin` and
-`--whisper-models-dir` explicitly.
+Run `sbake models list` and verify the snapshot and Python environment.
 
 ### A run resumes unexpected work
 

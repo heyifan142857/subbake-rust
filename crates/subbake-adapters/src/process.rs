@@ -184,26 +184,6 @@ impl ProcessSupervisor {
 
     /// Run a child while delivering complete stderr lines to the caller as they
     /// arrive. Stdout is continuously drained and retained with the diagnostics.
-    pub(crate) fn run_with_stderr_lines(
-        command: &mut Command,
-        cancellation: &CancellationGuard,
-        context: &str,
-        on_line: impl FnMut(&str),
-    ) -> AdapterResult<Output> {
-        Self::run_inner(
-            command,
-            cancellation,
-            context,
-            ProcessOptions {
-                timeout: None,
-                line_stream: LineStream::Stderr,
-                capture: CapturePolicy::default(),
-            },
-            on_line,
-        )
-        .map(|captured| captured.output)
-    }
-
     pub(crate) fn run_bounded_with_timeout(
         command: &mut Command,
         cancellation: &CancellationGuard,

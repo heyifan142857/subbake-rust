@@ -87,7 +87,7 @@ fn activity_text(
 
 fn action_label(
     executor: Option<ToolExecutor>,
-    arguments: &JsonValue,
+    _arguments: &JsonValue,
     phase: ActivityPhase,
 ) -> &'static str {
     if matches!(phase, ActivityPhase::Failed) {
@@ -116,7 +116,6 @@ fn action_label(
                 "Transcribing"
             }
         }
-        Some(ToolExecutor::ManageWhisper) => whisper_action(arguments, completed),
         Some(ToolExecutor::InspectMedia) => {
             if completed {
                 "Inspected media"
@@ -207,7 +206,6 @@ fn failure_label(executor: Option<ToolExecutor>) -> &'static str {
         Some(ToolExecutor::TranslateFile | ToolExecutor::TranslateSeries) => "Translation failed",
         Some(ToolExecutor::EditSubtitle) => "Edit failed",
         Some(ToolExecutor::TranscribeAudio) => "Transcription failed",
-        Some(ToolExecutor::ManageWhisper) => "Whisper operation failed",
         Some(ToolExecutor::InspectMedia) => "Media inspection failed",
         Some(ToolExecutor::DiagnosePath | ToolExecutor::DiagnoseText) => "Diagnosis failed",
         Some(
@@ -227,60 +225,6 @@ fn failure_label(executor: Option<ToolExecutor>) -> &'static str {
         Some(ToolExecutor::SwitchProfile) => "Profile switch failed",
         Some(ToolExecutor::RunCommand) => "Command failed",
         None => "Tool failed",
-    }
-}
-
-fn whisper_action(arguments: &JsonValue, completed: bool) -> &'static str {
-    match string_argument(arguments, "action").unwrap_or("status") {
-        "install" => {
-            if completed {
-                "Installed Whisper"
-            } else {
-                "Installing Whisper"
-            }
-        }
-        "update" => {
-            if completed {
-                "Updated Whisper"
-            } else {
-                "Updating Whisper"
-            }
-        }
-        "uninstall" => {
-            if completed {
-                "Removed Whisper"
-            } else {
-                "Removing Whisper"
-            }
-        }
-        "download" => {
-            if completed {
-                "Downloaded model"
-            } else {
-                "Downloading model"
-            }
-        }
-        "list-models" | "models" => {
-            if completed {
-                "Listed Whisper models"
-            } else {
-                "Listing Whisper models"
-            }
-        }
-        "list-versions" | "versions" => {
-            if completed {
-                "Listed Whisper versions"
-            } else {
-                "Listing Whisper versions"
-            }
-        }
-        _ => {
-            if completed {
-                "Checked Whisper"
-            } else {
-                "Checking Whisper"
-            }
-        }
     }
 }
 
@@ -307,11 +251,6 @@ fn target_label(
             Some(format!("{} → {}", one_line(from, 60), one_line(to, 60)))
         }
         Some(ToolExecutor::SwitchProfile) => string_argument(arguments, "name").map(str::to_owned),
-        Some(ToolExecutor::ManageWhisper)
-            if matches!(string_argument(arguments, "action"), Some("download")) =>
-        {
-            string_argument(arguments, "model").map(str::to_owned)
-        }
         Some(ToolExecutor::ApplyPatch) => string_argument(arguments, "patch").map(patch_target),
         Some(ToolExecutor::DiagnoseText) => Some("provided text".to_owned()),
         Some(ToolExecutor::RecentTranslations | ToolExecutor::ListProfiles) => None,
@@ -362,11 +301,6 @@ fn argument_detail(executor: Option<ToolExecutor>, arguments: &JsonValue) -> Opt
             ));
             if arguments.get("network").and_then(JsonValue::as_bool) == Some(true) {
                 parts.push("network".to_owned());
-            }
-        }
-        Some(ToolExecutor::ManageWhisper) => {
-            if let Some(variant) = string_argument(arguments, "variant") {
-                parts.push(variant.to_owned());
             }
         }
         Some(ToolExecutor::ApplyPatch) => {
@@ -421,18 +355,6 @@ fn outcome_detail(outcome: &AgentToolOutcome, elapsed: Duration) -> String {
                     "{} entries modified · {} · {elapsed}",
                     facts.modified_entries, facts.target_language
                 )
-            }
-        }
-        AgentToolOutcome::Whisper(facts) => {
-            let count = facts
-                .models
-                .len()
-                .max(facts.available_models.len())
-                .max(facts.available_versions.len());
-            if count > 0 {
-                format!("{count} items · {elapsed}")
-            } else {
-                elapsed
             }
         }
         AgentToolOutcome::File(facts) => {

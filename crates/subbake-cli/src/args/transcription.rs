@@ -25,6 +25,20 @@ impl TranscriptionOptionGroup {
     ) -> CliResult<bool> {
         let settings = &mut self.settings;
         match (surface, option) {
+            (TranscriptionOptionSurface::Pipeline, "--model")
+                if args
+                    .get(*index + 1)
+                    .is_some_and(|v| v.to_ascii_lowercase().starts_with("qwen3-asr-")) =>
+            {
+                settings.model = Some(required_value(args, index, option)?)
+            }
+            (_, "--device") => {
+                settings.device = required_value(args, index, option)?;
+                if !matches!(settings.device.as_str(), "auto" | "cpu" | "cuda") {
+                    return Err(CliError::usage("device must be auto, cpu or cuda"));
+                }
+            }
+            (_, "--approximate") => settings.approximate = true,
             (TranscriptionOptionSurface::Direct, "--language")
             | (TranscriptionOptionSurface::Pipeline, "--transcribe-language" | "--language") => {
                 settings.language = Some(required_value(args, index, option)?)

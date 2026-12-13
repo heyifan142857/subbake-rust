@@ -4,7 +4,6 @@ use crate::args::{
     parse_batch_args, parse_edit_args, parse_evaluate_args, parse_memory_args,
     parse_overnight_args, parse_pipeline_args, parse_project_args, parse_provider_args,
     parse_qa_args, parse_runtime_args, parse_transcribe_args, parse_translate_args,
-    parse_whisper_args,
 };
 use crate::{CliError, CliResult};
 
@@ -14,6 +13,7 @@ mod completion;
 mod edit;
 mod evaluate;
 mod memory;
+mod models;
 mod overnight;
 mod pipeline;
 mod project;
@@ -22,7 +22,6 @@ mod qa;
 mod runtime;
 mod transcribe;
 mod translate;
-mod whisper;
 
 pub(crate) struct CommandSpec {
     pub name: &'static str,
@@ -77,7 +76,20 @@ pub fn dispatch(args: Vec<String>) -> CliResult<()> {
         "overnight" => overnight::run(parse_overnight_args(&args[1..])?),
         "provider" => provider::run(parse_provider_args(&args[1..])?),
         "runtime" => runtime::run(parse_runtime_args(&args[1..])?),
-        "whisper" => whisper::run(parse_whisper_args(&args[1..])?),
+        "config" if args.get(1).is_some_and(|s| s == "migrate") => {
+            let path = match &args[2..] {
+                [] => subbake_app::configuration::config_path()?,
+                [flag, p] if flag == "--config" => p.into(),
+                _ => return Err(CliError::usage("sbake config migrate [--config PATH]")),
+            };
+            let backup = subbake_app::configuration::migrate_v3(&path)?;
+            println!(
+                "Migrated configuration. Backup saved to {}",
+                backup.display()
+            );
+            Ok(())
+        }
+        "models" => models::run(&args[1..]),
         "--help" | "-h" => {
             print!("{}", help_text(&[]));
             Ok(())
@@ -133,8 +145,8 @@ pub(crate) fn help_text(command: &[String]) -> &'static str {
         ["runtime"] => RUNTIME_HELP,
         ["runtime", "inspect"] => RUNTIME_INSPECT_HELP,
         ["runtime", "clean"] => RUNTIME_CLEAN_HELP,
-        ["whisper"] => WHISPER_HELP,
-        ["whisper", "model"] => WHISPER_MODEL_HELP,
+        ["models"] => MODELS_HELP,
+        ["config"] | ["config", "migrate"] => CONFIG_HELP,
         _ => TOP_LEVEL_HELP,
     }
 }
@@ -160,7 +172,8 @@ Commands:
   overnight   Submit, check, and collect a provider-managed economy batch
   provider    Validate a model provider configuration
   runtime     Inspect or clean runtime artifacts
-  whisper     Install and manage whisper.cpp and its models
+  config      Migrate a v3 configuration to v4
+  models      Manage local Qwen3-ASR models
   help        Print help for a command
 
 Options:
@@ -195,7 +208,8 @@ Commands:
   overnight   Submit, check, and collect a provider-managed economy batch
   provider    Validate a model provider configuration
   runtime     Inspect or clean runtime artifacts
-  whisper     Install and manage whisper.cpp and its models
+  config      Migrate a v3 configuration to v4
+  models      Manage local Qwen3-ASR models
   help        Print help for a command
 
 Options:
@@ -372,7 +386,9 @@ Options:
   -o, --output <PATH>          Output file path
       --overwrite              Replace an existing output
       --language <LANGUAGE>    Spoken language (profile default, otherwise Auto)
-      --model <NAME>           Transcription model
+      --model <NAME>           Qwen3-ASR model
+      --device <DEVICE>        auto, cpu or cuda
+      --approximate            Use coarse timing
       --format <FORMAT>        Output format: srt, vtt, or txt
       --sidecar <PATH>         Use a sidecar transcript
       --segmentation <MODE>   smart (default) or segment
@@ -380,14 +396,12 @@ Options:
       --normalize-transcript / --no-normalize-transcript
                               Enable or disable whitespace/punctuation cleanup
       --speaker-labels / --no-speaker-labels
-                              Detect and preserve Whisper speaker prefixes
+                              Detect and preserve speaker prefixes
       --config <PATH>          Configuration file
       --profile <NAME>         Named profile
       --runtime-dir <DIR>      Runtime storage root
       --no-cache               Do not reuse or save raw recognition JSON
       --no-resume              Do not reuse or save segmented source state
-      --whisper-bin <PATH>     Override whisper-cli path
-      --whisper-models-dir <DIR> Override whisper model directory
       --json                   Emit structured JSON output
       --qa-fail-on <LEVEL>     Block publication on QA error or warning
   -h, --help                   Print help
@@ -401,12 +415,12 @@ Accepts the translation settings from `translate` plus:
       --preserve-source-container     Write a separate translated media file
       --in-place-container            Atomically replace the source media (default)
       --transcribe-language <LANGUAGE> Spoken language (default: Auto)
-      --transcribe-model <NAME>        Transcription model
+      --transcribe-model <NAME>        Qwen3-ASR model
+      --device <DEVICE>        auto, cpu or cuda
+      --approximate            Use coarse timing
       --transcribe-format <FORMAT>     srt, vtt, or txt
       --transcribe-segmentation <MODE> smart (default) or segment
       --sidecar <PATH>                 Use a sidecar transcript
-      --whisper-bin <PATH>             Override whisper-cli path
-      --whisper-models-dir <DIR>       Override whisper model directory
       --json                            Emit structured JSON output
       --qa-fail-on <LEVEL>              Block publication on QA error or warning
   -h, --help                           Print help
@@ -482,36 +496,8 @@ Options:
 At least one of --runs, --cache, --glossary, or --all is required.
 Custom runtime directories must have been created by SubBake.
 "#;
-const WHISPER_HELP: &str = r#"Install and manage whisper.cpp and its models
-
-Usage: sbake whisper [COMMAND] [OPTIONS]
-
-Commands:
-  status              Report installation status (default)
-  versions            Fetch whisper.cpp release versions
-  install             Install whisper.cpp
-  update              Update whisper.cpp
-  uninstall           Uninstall whisper.cpp
-  model list          List supported models
-  model <NAME>        Download a model
-
-Options:
-      --bin <PATH>         Override the whisper binary path
-      --models-dir <DIR>   Override the models directory
-      --runtime-dir <DIR>  Runtime storage root
-      --variant <VARIANT>  cpu, cuda, vulkan, or openblas
-      --config <PATH>      Configuration file
-      --profile <NAME>     Named profile
-      --keep-models        Keep models when uninstalling
-      --json               Emit structured JSON output
-  -h, --help               Print help
-"#;
-const WHISPER_MODEL_HELP: &str = r#"List or download whisper.cpp models
-
-Usage:
-  sbake whisper model list
-  sbake whisper model <NAME> [--models-dir <DIR>]
-"#;
+const CONFIG_HELP: &str = "Usage: sbake config migrate [--config PATH]";
+const MODELS_HELP: &str = "Usage: sbake models list | install|verify|uninstall <model> [--json]\nModels: qwen3-asr-0.6b, qwen3-asr-1.7b, qwen3-forced-aligner-0.6b";
 const COMPLETION_HELP: &str = r#"Generate a shell completion script
 
 Usage: sbake completion <SHELL>
@@ -675,26 +661,18 @@ static COMMAND_SPECS: &[CommandSpec] = &[
         subcommands: &["inspect", "clean"],
     },
     CommandSpec {
-        name: "whisper",
-        summary: "Manage whisper.cpp",
-        help: WHISPER_HELP,
-        options: &[
-            "--bin",
-            "--models-dir",
-            "--variant",
-            "--config",
-            "--profile",
-            "--json",
-            "--help",
-        ],
-        subcommands: &[
-            "status",
-            "versions",
-            "install",
-            "update",
-            "uninstall",
-            "model",
-        ],
+        name: "config",
+        summary: "Migrate configuration",
+        help: CONFIG_HELP,
+        options: &["--config", "--help"],
+        subcommands: &["migrate"],
+    },
+    CommandSpec {
+        name: "models",
+        summary: "Manage local speech models",
+        help: MODELS_HELP,
+        options: &["--json", "--help"],
+        subcommands: &["list", "status", "install", "verify", "uninstall"],
     },
     CommandSpec {
         name: "completion",

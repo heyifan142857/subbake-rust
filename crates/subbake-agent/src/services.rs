@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use subbake_adapters::{
     AdapterResult, BatchTranslationOutcome, BatchTranslationRequest, SandboxedCommandOutput,
     SandboxedCommandRequest, SubtitleEditOutcome, SubtitleEditRequest, TranscriptionOutcome,
-    TranscriptionRequest, TranslationOutcome, TranslationRequest, WhisperOutcome, WhisperRequest,
+    TranscriptionRequest, TranslationOutcome, TranslationRequest,
 };
 use subbake_core::{CancellationGuard, SharedProgress};
 
@@ -37,13 +37,6 @@ pub(crate) trait AgentServices: Send + Sync {
         cancellation: &CancellationGuard,
         progress: Option<SharedProgress>,
     ) -> AdapterResult<TranscriptionOutcome>;
-
-    fn manage_whisper(
-        &self,
-        request: WhisperRequest,
-        cancellation: &CancellationGuard,
-        progress: Option<SharedProgress>,
-    ) -> AdapterResult<WhisperOutcome>;
 
     fn diagnose_path(&self, path: &Path) -> AdapterResult<String>;
 
@@ -121,19 +114,6 @@ impl AgentServices for DefaultAgentServices {
             )
         } else {
             subbake_adapters::transcribe_media_cancellable(request, cancellation)
-        }
-    }
-
-    fn manage_whisper(
-        &self,
-        request: WhisperRequest,
-        cancellation: &CancellationGuard,
-        progress: Option<SharedProgress>,
-    ) -> AdapterResult<WhisperOutcome> {
-        if let Some(progress) = progress {
-            subbake_adapters::run_whisper_cancellable_with_progress(request, cancellation, progress)
-        } else {
-            subbake_adapters::run_whisper_cancellable(request, cancellation)
         }
     }
 
@@ -320,15 +300,6 @@ impl AgentServices for TestAgentServices {
         progress: Option<SharedProgress>,
     ) -> AdapterResult<TranscriptionOutcome> {
         DefaultAgentServices.transcribe(request, cancellation, progress)
-    }
-
-    fn manage_whisper(
-        &self,
-        request: WhisperRequest,
-        cancellation: &CancellationGuard,
-        progress: Option<SharedProgress>,
-    ) -> AdapterResult<WhisperOutcome> {
-        DefaultAgentServices.manage_whisper(request, cancellation, progress)
     }
 
     fn diagnose_path(&self, path: &Path) -> AdapterResult<String> {

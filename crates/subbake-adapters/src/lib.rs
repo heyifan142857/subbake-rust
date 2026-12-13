@@ -10,6 +10,7 @@ pub mod fs;
 pub mod llm_backends;
 pub mod memory_management;
 pub mod mock;
+pub mod models;
 pub mod overnight;
 pub mod pipeline;
 pub mod platform;
@@ -21,14 +22,13 @@ pub mod runtime_store;
 pub mod settings;
 pub mod transcription;
 pub mod translation;
-pub mod whisper;
 
 pub use command::{
     SandboxedCommandOutput, SandboxedCommandRequest, output_environment, run_sandboxed_command,
 };
 pub use config::{
     CONFIG_VERSION, ConfigFile, ConfigurationResolver, ResolveRequest, ResolvedConfiguration,
-    append_profile_snapshot, discover_config_path,
+    append_profile_snapshot, discover_config_path, migrate_v3,
 };
 pub use config_edit::{
     ConfigEditTarget, ConfigFieldUpdate, ConfigScalar, PreparedConfigUpdate, prepare_config_update,
@@ -83,9 +83,8 @@ pub use settings::{
 pub use subbake_core::ports::BatchShardKind;
 pub use transcription::{
     MultipleModelPolicy, TranscriptionCleanupStats, TranscriptionFormat, TranscriptionOutcome,
-    TranscriptionRequest, TranscriptionSettings, apply_whisper_configuration,
-    apply_whisper_storage, transcribe_media, transcribe_media_cancellable,
-    transcribe_media_cancellable_with_progress,
+    TranscriptionRequest, TranscriptionSettings, apply_asr_configuration, apply_asr_storage,
+    transcribe_media, transcribe_media_cancellable, transcribe_media_cancellable_with_progress,
     transcribe_media_cancellable_with_progress_and_quality,
 };
 pub use translation::{
@@ -98,10 +97,4 @@ pub use translation::{
     translate_subtitle_batch_with_progress, translate_subtitle_batch_with_progress_and_quality,
     translate_subtitle_cancellable, translate_subtitle_cancellable_with_progress,
     translate_subtitle_cancellable_with_progress_and_quality,
-};
-pub use whisper::{
-    WhisperAction, WhisperBuildVariant, WhisperModel, WhisperModelList, WhisperOutcome,
-    WhisperRequest, WhisperStatus, WhisperVersion, WhisperVersionList, default_whisper_binary_path,
-    default_whisper_binary_path_for, default_whisper_models_dir, default_whisper_models_dir_for,
-    run_whisper, run_whisper_cancellable, run_whisper_cancellable_with_progress,
 };

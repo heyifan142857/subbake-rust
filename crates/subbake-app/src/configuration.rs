@@ -35,7 +35,7 @@ pub fn load(path: &Path) -> AppResult<ConfigFile> {
     if path.try_exists()? {
         ConfigFile::load(path)
     } else {
-        Ok(ConfigFile::parse("version = 3")?)
+        Ok(ConfigFile::parse("version = 4")?)
     }
 }
 
@@ -186,3 +186,4 @@ pub fn save(path: &Path, edit: SettingsEdit) -> AppResult<ConfigFile> {
     prepared.commit(path)?;
     Ok(config)
 }
+pub use subbake_adapters::migrate_v3;

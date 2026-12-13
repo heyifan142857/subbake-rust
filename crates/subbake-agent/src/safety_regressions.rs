@@ -16,7 +16,7 @@ const SUBTITLE: &str = "1\n00:00:05,000 --> 00:00:07,000\nHello.\n";
 fn engine(root: &Path) -> AgentEngine {
     fs::write(
         root.join("subbake.toml"),
-        "version = 3\n[defaults.backend]\nid = \"mock\"\nmodel = \"mock-zh\"\n",
+        "version = 4\n[defaults.backend]\nid = \"mock\"\nmodel = \"mock-zh\"\n",
     )
     .expect("mock config");
     let mut engine = AgentEngine::new(root.to_path_buf()).expect("engine");
@@ -329,7 +329,7 @@ fn failed_profile_backend_construction_preserves_session_and_active_backend() {
     let mut engine = engine(root.path());
     fs::write(
         root.path().join("subbake.toml"),
-        r#"version = 3
+        r#"version = 4
 [profiles.good.backend]
 id = "mock"
 model = "mock-zh"
@@ -394,7 +394,7 @@ fn failed_profile_persistence_keeps_the_previous_backend_and_profile() {
     let mut engine = engine(root.path());
     fs::write(
         root.path().join("subbake.toml"),
-        "version = 3\n[profiles.next.backend]\nid = \"mock\"\nmodel = \"mock-zh\"\n",
+        "version = 4\n[profiles.next.backend]\nid = \"mock\"\nmodel = \"mock-zh\"\n",
     )
     .expect("config");
     create_file(&mut engine, "unchanged.txt");

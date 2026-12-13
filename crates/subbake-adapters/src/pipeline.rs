@@ -300,7 +300,7 @@ pub fn run_pipeline_cancellable_with_progress_and_quality(
     progress: SharedProgress,
     quality_gate: QualityGate,
 ) -> AdapterResult<PipelineOutcome> {
-    crate::transcription::apply_whisper_configuration(
+    crate::transcription::apply_asr_configuration(
         &mut request.transcription_settings,
         &request.settings,
     );
@@ -1025,20 +1025,19 @@ fn streaming_fingerprint(
                         .into(),
                 ),
                 (
-                    "whisper_binary".to_owned(),
-                    request
-                        .transcription_settings
-                        .whisper_binary_path
-                        .as_ref()
-                        .map(|path| path.to_string_lossy().into_owned())
-                        .unwrap_or_default()
-                        .into(),
+                    "asr_device".to_owned(),
+                    format!(
+                        "{}:{}",
+                        request.transcription_settings.device,
+                        request.transcription_settings.approximate
+                    )
+                    .into(),
                 ),
                 (
-                    "whisper_models_dir".to_owned(),
+                    "asr_models_dir".to_owned(),
                     request
                         .transcription_settings
-                        .whisper_models_dir
+                        .asr_models_dir
                         .as_ref()
                         .map(|path| path.to_string_lossy().into_owned())
                         .unwrap_or_default()

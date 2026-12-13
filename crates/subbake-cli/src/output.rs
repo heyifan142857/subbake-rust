@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use subbake_app::{
     management::{ProviderCheckOutcome, RuntimeOutcome},
-    transcription::{PipelineOutcome, TranscriptionOutcome, WhisperOutcome},
+    transcription::{PipelineOutcome, TranscriptionOutcome},
     translation::{
         BatchTranslationOutcome, PipelineResult, SubtitleEditOutcome, TranslationOutcome,
     },
@@ -162,7 +162,7 @@ pub fn print_transcription_outcome(outcome: &TranscriptionOutcome, json: bool) {
         outcome.report.languages().join(", ")
     );
     println!(
-        "Timing: {} segment fallback(s); {} suspected repetition(s) retained",
+        "Timing: {} segment fallback(s) (approximate timing when nonzero); {} suspected repetition(s) retained",
         outcome.report.fallback_count(),
         outcome.cleanup.suspected_repetitions
     );
@@ -207,14 +207,6 @@ pub fn print_runtime_outcome(outcome: &RuntimeOutcome, json: bool) {
         print_json_value("runtime_result", runtime_json(outcome));
     } else {
         print!("{}", runtime_text(outcome));
-    }
-}
-
-pub fn print_whisper_outcome(outcome: &WhisperOutcome, json: bool) {
-    if json {
-        print_json_value("whisper_result", whisper_json(outcome));
-    } else {
-        print!("{}", whisper_text(outcome));
     }
 }
 
@@ -441,82 +433,6 @@ fn batch_json(outcome: &BatchTranslationOutcome) -> serde_json::Value {
     })
 }
 
-fn whisper_text(outcome: &WhisperOutcome) -> String {
-    match outcome {
-        WhisperOutcome::Status(status) => format!(
-            "Whisper binary: {} ({})\nModel directory: {} ({})\n{}{}",
-            status.binary_path.display(),
-            exists_label(status.binary_exists),
-            status.models_dir.display(),
-            exists_label(status.models_dir_exists),
-            status
-                .version
-                .as_ref()
-                .map(|version| format!("Version: {version}\n"))
-                .unwrap_or_default(),
-            status
-                .capability_error
-                .as_ref()
-                .map(|error| format!("Compatibility: {error}\n"))
-                .unwrap_or_default()
-        ),
-        WhisperOutcome::ModelList(list) => {
-            let kind = "models";
-            let mut output = format!(
-                "Model directory: {} ({})\nInstalled {kind}: {}\n",
-                list.models_dir.display(),
-                exists_label(list.models_dir_exists),
-                list.models.len()
-            );
-            for model in &list.models {
-                output.push_str(&format!("  {}: {}\n", model.name, model.path.display()));
-            }
-            output.push_str(&format!(
-                "Available {kind}: {}\n",
-                list.available_models.len()
-            ));
-            for model in &list.available_models {
-                let installed = list.models.iter().any(|item| item.name == *model);
-                output.push_str(&format!(
-                    "  {model}{}\n",
-                    if installed { " (installed)" } else { "" }
-                ));
-            }
-            if let Some(warning) = &list.refresh_warning {
-                output.push_str(&format!("Warning: {warning}\n"));
-            }
-            output
-        }
-        WhisperOutcome::VersionList(list) => {
-            let mut output = format!(
-                "Pinned install version: {}\nAvailable versions: {}\n",
-                list.pinned_version,
-                list.versions.len()
-            );
-            for version in &list.versions {
-                output.push_str(&format!(
-                    "  {}{}{}\n",
-                    version.tag,
-                    if version.prerelease {
-                        " (prerelease)"
-                    } else {
-                        ""
-                    },
-                    if version.installable {
-                        " (installable)"
-                    } else {
-                        ""
-                    }
-                ));
-            }
-            if let Some(warning) = &list.refresh_warning {
-                output.push_str(&format!("Warning: {warning}\n"));
-            }
-            output
-        }
-    }
-}
-
 fn runtime_text(outcome: &RuntimeOutcome) -> String {
     match outcome {
         RuntimeOutcome::Inspection(inspection) => {
@@ -563,46 +479,6 @@ fn runtime_json(outcome: &RuntimeOutcome) -> serde_json::Value {
             "removed": clean.removed,
         }),
     }
-}
-
-fn whisper_json(outcome: &WhisperOutcome) -> serde_json::Value {
-    match outcome {
-        WhisperOutcome::Status(status) => serde_json::json!({
-            "action": "status",
-            "binary_path": status.binary_path,
-            "binary_exists": status.binary_exists,
-            "models_dir": status.models_dir,
-            "models_dir_exists": status.models_dir_exists,
-            "version": status.version,
-            "capability_error": status.capability_error,
-        }),
-        WhisperOutcome::VersionList(list) => serde_json::json!({
-            "action": "list_versions",
-            "pinned_version": list.pinned_version,
-            "versions": list.versions.iter().map(|version| serde_json::json!({
-                "tag": version.tag,
-                "prerelease": version.prerelease,
-                "published_at": version.published_at,
-                "installable": version.installable,
-            })).collect::<Vec<_>>(),
-            "refresh_warning": list.refresh_warning,
-        }),
-        WhisperOutcome::ModelList(list) => serde_json::json!({
-            "action": "list_models",
-            "models_dir": list.models_dir,
-            "models_dir_exists": list.models_dir_exists,
-            "models": list.models.iter().map(|model| serde_json::json!({
-                "name": model.name,
-                "path": model.path,
-            })).collect::<Vec<_>>(),
-            "available_models": list.available_models,
-            "refresh_warning": list.refresh_warning,
-        }),
-    }
-}
-
-fn exists_label(value: bool) -> &'static str {
-    if value { "found" } else { "missing" }
 }
 
 pub fn result_json(result: &PipelineResult) -> String {
@@ -828,43 +704,6 @@ mod tests {
         };
 
         assert_eq!(batch_text(&outcome), "No subtitle files found.\n");
-    }
-
-    #[test]
-    fn whisper_text_reports_status_paths() {
-        let output = whisper_text(&WhisperOutcome::Status(
-            subbake_app::transcription::WhisperStatus {
-                binary_path: "whisper-cli".into(),
-                binary_exists: false,
-                models_dir: "models".into(),
-                models_dir_exists: true,
-                version: None,
-                capability_error: None,
-            },
-        ));
-
-        assert!(output.contains("whisper-cli (missing)"));
-        assert!(output.contains("models (found)"));
-    }
-
-    #[test]
-    fn whisper_text_lists_models() {
-        let output = whisper_text(&WhisperOutcome::ModelList(
-            subbake_app::transcription::WhisperModelList {
-                models_dir: "models".into(),
-                models_dir_exists: true,
-                models: vec![subbake_app::transcription::WhisperModel {
-                    name: "base".to_owned(),
-                    path: "models/ggml-base.bin".into(),
-                }],
-                available_models: vec!["base".to_owned(), "small".to_owned()],
-                refresh_warning: None,
-            },
-        ));
-
-        assert!(output.contains("Installed models: 1"));
-        assert!(output.contains("Available models: 2"));
-        assert!(output.contains("base"));
     }
 
     #[test]

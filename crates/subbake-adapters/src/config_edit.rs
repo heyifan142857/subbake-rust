@@ -236,7 +236,7 @@ mod tests {
         let path = temporary_path("comments");
         fs::write(
             &path,
-            r#"version = 3
+            r#"version = 4
 # keep this comment
 [defaults.translation]
 target_language = "French"

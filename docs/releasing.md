@@ -37,7 +37,7 @@ Download the workflow artifact and verify the GNU archive on clean Ubuntu 22.04
 and Ubuntu 24.04 installations.
 At minimum, test `--version`, `--help`, completion generation, provider
 configuration failure, FFmpeg discovery, bubblewrap discovery, and managed
-whisper.cpp status/install behavior.
+Qwen3-ASR status/install behavior.
 
 ## 3. Create the tag
 

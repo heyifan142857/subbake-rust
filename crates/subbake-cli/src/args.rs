@@ -7,14 +7,12 @@ mod translation;
 
 #[cfg(feature = "agent")]
 use subbake_agent::{AgentAction, AgentActionKind};
-#[cfg(test)]
-use subbake_app::transcription::TranscriptionFormat;
 use subbake_app::{
     configuration::{
         ApiFormat, BackendConfig, ResolveRequest, ResolvedSettings, SettingsOverrides,
     },
     management::{MemoryAction, RuntimeAction},
-    transcription::{TranscriptionSettings, WhisperAction, WhisperBuildVariant},
+    transcription::TranscriptionSettings,
 };
 
 use crate::{CliError, CliResult};
@@ -114,15 +112,6 @@ pub struct RuntimeArgs {
     pub action: RuntimeAction,
     pub target_path: PathBuf,
     pub runtime_dir: Option<PathBuf>,
-    pub json: bool,
-}
-
-#[derive(Debug, Clone)]
-pub struct WhisperArgs {
-    pub action: WhisperAction,
-    pub binary_path: Option<PathBuf>,
-    pub models_dir: Option<PathBuf>,
-    pub build_variant: WhisperBuildVariant,
     pub json: bool,
 }
 
@@ -560,7 +549,7 @@ fn parse_file_translation_args(
         translation_options.into_overrides(),
     )?;
     if command_name == "pipeline" {
-        subbake_app::transcription::apply_whisper_configuration(
+        subbake_app::transcription::apply_asr_configuration(
             transcription_options.settings_mut(),
             &resolved.settings,
         );
@@ -736,14 +725,6 @@ pub fn parse_transcribe_args(args: &[String]) -> CliResult<TranscribeArgs> {
                 overrides.storage.runtime_dir =
                     Some(required_path(args, &mut index, "--runtime-dir")?)
             }
-            "--whisper-bin" => {
-                overrides.storage.whisper_binary_path =
-                    Some(required_path(args, &mut index, "--whisper-bin")?)
-            }
-            "--whisper-models-dir" => {
-                overrides.storage.whisper_models_dir =
-                    Some(required_path(args, &mut index, "--whisper-models-dir")?)
-            }
             value
                 if transcription_options.parse(
                     TranscriptionOptionSurface::Direct,
@@ -761,7 +742,7 @@ pub fn parse_transcribe_args(args: &[String]) -> CliResult<TranscribeArgs> {
     }
 
     let resolved = resolve_settings(explicit_config, explicit_profile, overrides)?;
-    subbake_app::transcription::apply_whisper_configuration(
+    subbake_app::transcription::apply_asr_configuration(
         transcription_options.settings_mut(),
         &resolved.settings,
     );
@@ -892,76 +873,6 @@ pub fn parse_runtime_args(args: &[String]) -> CliResult<RuntimeArgs> {
     })
 }
 
-pub fn parse_whisper_args(args: &[String]) -> CliResult<WhisperArgs> {
-    let (explicit_config, explicit_profile) = extract_config_and_profile(args);
-    let command = args.first().map(String::as_str).unwrap_or("status");
-    let (action, mut index) = match command {
-        "status" => (WhisperAction::Status, 1usize),
-        "versions" | "list-versions" => (WhisperAction::ListVersions, 1usize),
-        "install" => (WhisperAction::Install, 1usize),
-        "update" => (WhisperAction::Update, 1usize),
-        "uninstall" => (WhisperAction::Uninstall { keep_models: false }, 1usize),
-        "models" | "list-models" => (WhisperAction::ListModels, 1usize),
-        "model" if args.get(1).is_some_and(|value| value == "list") => {
-            (WhisperAction::ListModels, 2usize)
-        }
-        "model" | "download-model" => {
-            let name = args
-                .get(1)
-                .cloned()
-                .ok_or_else(|| CliError::usage("whisper model requires a model name"))?;
-            (WhisperAction::DownloadModel { name }, 2usize)
-        }
-        other => {
-            return Err(CliError::usage(format!(
-                "unknown whisper command `{other}`"
-            )));
-        }
-    };
-    let mut parsed = WhisperArgs {
-        action,
-        binary_path: None,
-        models_dir: None,
-        build_variant: WhisperBuildVariant::Cpu,
-        json: false,
-    };
-    let mut overrides = SettingsOverrides::default();
-
-    while index < args.len() {
-        match args[index].as_str() {
-            "--bin" => parsed.binary_path = Some(required_path(args, &mut index, "--bin")?),
-            "--models-dir" => {
-                parsed.models_dir = Some(required_path(args, &mut index, "--models-dir")?)
-            }
-            "--keep-models" => {
-                parsed.action = WhisperAction::Uninstall { keep_models: true };
-            }
-            "--json" => parsed.json = true,
-            "--variant" => {
-                let value = required_value(args, &mut index, "--variant")?;
-                parsed.build_variant = WhisperBuildVariant::parse(&value).ok_or_else(|| {
-                    CliError::usage("--variant must be one of: cpu, cuda, vulkan, openblas")
-                })?;
-            }
-            "--runtime-dir" => {
-                overrides.storage.runtime_dir =
-                    Some(required_path(args, &mut index, "--runtime-dir")?)
-            }
-            "--config" | "--profile" => skip_two(args, &mut index)?,
-            other => {
-                return Err(CliError::usage(format!("unknown whisper option `{other}`")));
-            }
-        }
-        index += 1;
-    }
-
-    let resolved = resolve_settings(explicit_config, explicit_profile, overrides)?;
-    let (binary, models) = subbake_app::transcription::whisper_paths(&resolved.settings);
-    parsed.binary_path.get_or_insert(binary);
-    parsed.models_dir.get_or_insert(models);
-    Ok(parsed)
-}
-
 pub(crate) fn required_value(args: &[String], index: &mut usize, flag: &str) -> CliResult<String> {
     *index += 1;
     args.get(*index)
@@ -1038,7 +949,7 @@ mod tests {
             "subbake-test-{}-{label}-empty.toml",
             std::process::id()
         ));
-        std::fs::write(&path, "version = 3\n").expect("write empty config");
+        std::fs::write(&path, "version = 4\n").expect("write empty config");
         path
     }
 
@@ -1353,7 +1264,7 @@ mod tests {
         ));
         std::fs::write(
             &path,
-            "version = 3\n[defaults.translation]\nbatch_size = \"nope\"\n",
+            "version = 4\n[defaults.translation]\nbatch_size = \"nope\"\n",
         )
         .expect("write config");
         let args = vec![
@@ -1377,7 +1288,7 @@ mod tests {
         ));
         std::fs::write(
             &path,
-            "version = 3\n[defaults.translation]\nunknown_setting = true\n",
+            "version = 4\n[defaults.translation]\nunknown_setting = true\n",
         )
         .expect("write config");
         let args = vec![
@@ -1419,7 +1330,7 @@ mod tests {
         std::fs::write(
             &path,
             r#"
-            version = 3
+            version = 4
 
             [defaults.translation]
             target_language = "Japanese"
@@ -1460,7 +1371,7 @@ mod tests {
         std::fs::write(
             &path,
             r#"
-            version = 3
+            version = 4
 
             [defaults.translation]
             target_language = "Japanese"
@@ -1557,36 +1468,6 @@ mod tests {
     }
 
     #[test]
-    fn parse_transcribe_accepts_local_whisper_options() {
-        let config = empty_config("transcribe-whisper-options");
-        let args = vec![
-            "movie.mp4".to_owned(),
-            "--config".to_owned(),
-            config.to_string_lossy().into_owned(),
-            "--language".to_owned(),
-            "en".to_owned(),
-            "--model".to_owned(),
-            "base".to_owned(),
-            "--format".to_owned(),
-            "vtt".to_owned(),
-            "--sidecar".to_owned(),
-            "movie.srt".to_owned(),
-        ];
-
-        let parsed = parse_transcribe_args(&args).expect("transcribe args should parse");
-        let _ = std::fs::remove_file(config);
-
-        assert_eq!(parsed.media_path, PathBuf::from("movie.mp4"));
-        assert_eq!(parsed.settings.language.as_deref(), Some("en"));
-        assert_eq!(parsed.settings.model.as_deref(), Some("base"));
-        assert_eq!(parsed.settings.output_format, TranscriptionFormat::Vtt);
-        assert_eq!(
-            parsed.settings.sidecar_path,
-            Some(PathBuf::from("movie.srt"))
-        );
-    }
-
-    #[test]
     fn parse_transcribe_controls_postprocessing_and_speaker_labels() {
         let config = empty_config("transcribe-postprocessing");
         let parsed = parse_transcribe_args(&[
@@ -1634,7 +1515,7 @@ mod tests {
         ));
         std::fs::write(
             &path,
-            "version = 3\n[defaults.transcription]\nmodel = \"small-q8_0\"\n",
+            "version = 4\n[defaults.transcription]\nmodel = \"small-q8_0\"\n",
         )
         .expect("write config");
         let config = path.to_string_lossy().into_owned();
@@ -1662,7 +1543,7 @@ mod tests {
     #[test]
     fn transcription_language_and_segmentation_obey_profile_and_call_overrides() {
         let config = empty_config("language-segmentation");
-        std::fs::write(&config, "version = 3\n[defaults.transcription]\nlanguage = 'en'\nsegmentation = 'segment'\n[profiles.japanese.transcription]\nlanguage = 'ja'\nsegmentation = 'smart'\n").expect("config");
+        std::fs::write(&config, "version = 4\n[defaults.transcription]\nlanguage = 'en'\nsegmentation = 'segment'\n[profiles.japanese.transcription]\nlanguage = 'ja'\nsegmentation = 'smart'\n").expect("config");
         let base = vec![
             "movie.wav".to_owned(),
             "--config".to_owned(),
@@ -1745,7 +1626,7 @@ mod tests {
         ));
         std::fs::write(
             &path,
-            "version = 3\n[defaults.transcription]\nvad_enabled = false\n",
+            "version = 4\n[defaults.transcription]\nvad_enabled = false\n",
         )
         .expect("write config");
         let error = parse_transcribe_args(&[
@@ -1842,7 +1723,7 @@ mod tests {
         std::fs::write(
             &path,
             r#"
-            version = 3
+            version = 4
 
             [profiles.remote.backend]
             id = "openai"
@@ -1898,147 +1779,5 @@ mod tests {
         );
         assert_eq!(parsed.target_path, PathBuf::from("clip.srt"));
         assert_eq!(parsed.runtime_dir, Some(PathBuf::from(".subbake")));
-    }
-
-    #[test]
-    fn parse_whisper_model_accepts_paths() {
-        let config = empty_config("whisper-model-paths");
-        let args = vec![
-            "model".to_owned(),
-            "base".to_owned(),
-            "--config".to_owned(),
-            config.to_string_lossy().into_owned(),
-            "--bin".to_owned(),
-            "tools/whisper-cli".to_owned(),
-            "--models-dir".to_owned(),
-            "models".to_owned(),
-        ];
-
-        let parsed = parse_whisper_args(&args).expect("whisper args should parse");
-        let _ = std::fs::remove_file(config);
-
-        assert_eq!(
-            parsed.action,
-            WhisperAction::DownloadModel {
-                name: "base".to_owned()
-            }
-        );
-        assert_eq!(parsed.binary_path, Some(PathBuf::from("tools/whisper-cli")));
-        assert_eq!(parsed.models_dir, Some(PathBuf::from("models")));
-    }
-
-    #[test]
-    fn parse_whisper_model_list_accepts_models_dir() {
-        let config = empty_config("whisper-model-list");
-        let args = vec![
-            "model".to_owned(),
-            "list".to_owned(),
-            "--config".to_owned(),
-            config.to_string_lossy().into_owned(),
-            "--models-dir".to_owned(),
-            "models".to_owned(),
-        ];
-
-        let parsed = parse_whisper_args(&args).expect("whisper args should parse");
-        let _ = std::fs::remove_file(config);
-
-        assert_eq!(parsed.action, WhisperAction::ListModels);
-        assert_eq!(parsed.models_dir, Some(PathBuf::from("models")));
-    }
-
-    #[test]
-    fn parse_whisper_uninstall_accepts_keep_models() {
-        let config = empty_config("whisper-uninstall");
-        let args = vec![
-            "uninstall".to_owned(),
-            "--config".to_owned(),
-            config.to_string_lossy().into_owned(),
-            "--keep-models".to_owned(),
-        ];
-
-        let parsed = parse_whisper_args(&args).expect("whisper args should parse");
-        let _ = std::fs::remove_file(config);
-
-        assert_eq!(
-            parsed.action,
-            WhisperAction::Uninstall { keep_models: true }
-        );
-    }
-
-    #[test]
-    fn parse_whisper_update_is_supported() {
-        let config = empty_config("whisper-update");
-        let args = vec![
-            "update".to_owned(),
-            "--config".to_owned(),
-            config.to_string_lossy().into_owned(),
-        ];
-
-        let parsed = parse_whisper_args(&args).expect("whisper args should parse");
-        let _ = std::fs::remove_file(config);
-
-        assert_eq!(parsed.action, WhisperAction::Update);
-    }
-
-    #[test]
-    fn parse_whisper_versions_is_supported() {
-        let config = empty_config("whisper-versions");
-        let parsed = parse_whisper_args(&[
-            "versions".to_owned(),
-            "--config".to_owned(),
-            config.to_string_lossy().into_owned(),
-        ])
-        .expect("whisper versions should parse");
-        let _ = std::fs::remove_file(config);
-
-        assert_eq!(parsed.action, WhisperAction::ListVersions);
-    }
-
-    #[test]
-    fn whisper_paths_resolve_consistently_from_runtime_configuration() {
-        let path = std::env::temp_dir().join(format!(
-            "subbake-test-{}-whisper-storage.toml",
-            std::process::id()
-        ));
-        std::fs::write(
-            &path,
-            "version = 3\n[defaults.storage]\nruntime_dir = \"runtime-data\"\n",
-        )
-        .expect("write config");
-        let config = path.to_string_lossy().into_owned();
-
-        let transcribe = parse_transcribe_args(&[
-            "audio.wav".to_owned(),
-            "--config".to_owned(),
-            config.clone(),
-        ])
-        .expect("parse transcribe");
-        let pipeline = parse_pipeline_args(&[
-            "video.mp4".to_owned(),
-            "--config".to_owned(),
-            config.clone(),
-        ])
-        .expect("parse pipeline");
-        let whisper = parse_whisper_args(&["status".to_owned(), "--config".to_owned(), config])
-            .expect("parse whisper");
-        let _ = std::fs::remove_file(path);
-
-        let binary = PathBuf::from("runtime-data/whisper/bin").join("whisper-cli");
-        let models = PathBuf::from("runtime-data/whisper/models");
-        assert_eq!(
-            transcribe.settings.whisper_binary_path,
-            Some(binary.clone())
-        );
-        assert_eq!(
-            pipeline.transcription_settings.whisper_binary_path,
-            Some(binary.clone())
-        );
-        assert_eq!(whisper.binary_path, Some(binary));
-        assert_eq!(transcribe.settings.whisper_models_dir, Some(models.clone()));
-        assert_eq!(
-            pipeline.transcription_settings.whisper_models_dir,
-            Some(models.clone())
-        );
-        assert_eq!(whisper.models_dir, Some(models));
     }
 }

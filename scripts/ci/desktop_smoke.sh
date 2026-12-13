@@ -19,7 +19,7 @@ unset WAYLAND_DISPLAY WAYLAND_SOCKET XDG_SESSION_TYPE
 export HOME="$scratch" XDG_CONFIG_HOME="$scratch/.config" XDG_RUNTIME_DIR="$scratch"
 cd "$scratch"
 cp "$root/sample.srt" .
-printf 'version = 3\n[defaults.backend]\nid = "mock"\nmodel = "mock-zh"\n' > subbake.toml
+printf 'version = 4\n[defaults.backend]\nid = "mock"\nmodel = "mock-zh"\n' > subbake.toml
 if [[ "${1:-x11}" == wayland ]]; then
     # Nest Weston in Xvfb to provide a keyboard seat. Only the compositor and
     # xdotool see the X display. GPUI must connect to the Wayland socket.

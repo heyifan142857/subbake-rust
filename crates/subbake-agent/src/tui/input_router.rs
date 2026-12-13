@@ -884,7 +884,6 @@ fn complete_input(app: &mut SubBakeTui) {
         "list files",
         "read file",
         "search files",
-        "whisper ",
     ];
     if !app.input.is_empty()
         && let Some(completion) = completions

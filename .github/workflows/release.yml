@@ -139,7 +139,7 @@ jobs:
           fi
           "$candidate" --help >/dev/null
           "$candidate" completion bash >/dev/null
-          "$candidate" whisper status --runtime-dir "$runtime_dir" --json >/dev/null
+          "$candidate" models list --json >/dev/null
           "$candidate" qa "${candidate_root}/smoke.srt" --json >/dev/null
           bwrap --ro-bind / / --proc /proc --dev /dev --unshare-user -- true
           ffmpeg -version >/dev/null

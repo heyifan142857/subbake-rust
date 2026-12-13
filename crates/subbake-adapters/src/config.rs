@@ -9,7 +9,7 @@ use crate::fs::write_file_atomically;
 use crate::platform::PlatformPaths;
 use crate::settings::{BackendOverrides, ResolvedSettings, SettingsOverrides};
 
-pub const CONFIG_VERSION: u64 = 3;
+pub const CONFIG_VERSION: u64 = 4;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -263,6 +263,67 @@ fn validate_profile_name(name: &str) -> Result<(), ConfigError> {
     Ok(())
 }
 
+/// Only migrate a user-selected file. Never overwrite an earlier backup.
+pub fn migrate_v3(path: &Path) -> AdapterResult<PathBuf> {
+    use std::io::Write;
+    let raw = std::fs::read_to_string(path)?;
+    let mut doc = raw
+        .parse::<toml_edit::DocumentMut>()
+        .map_err(|_| crate::AdapterError::invalid_input("Invalid TOML"))?;
+    if doc.get("version").and_then(toml_edit::Item::as_integer) != Some(3) || path.is_symlink() {
+        return Err(crate::AdapterError::invalid_input(
+            "Select a regular v3 configuration file",
+        ));
+    }
+    fn clean(table: &mut dyn toml_edit::TableLike) {
+        if let Some(storage) = table
+            .get_mut("storage")
+            .and_then(toml_edit::Item::as_table_like_mut)
+        {
+            storage.remove("whisper_binary_path");
+            storage.remove("whisper_models_dir");
+        }
+        if let Some(asr) = table
+            .get_mut("transcription")
+            .and_then(toml_edit::Item::as_table_like_mut)
+        {
+            asr.remove("model");
+        }
+    }
+    if let Some(t) = doc
+        .get_mut("defaults")
+        .and_then(toml_edit::Item::as_table_like_mut)
+    {
+        clean(t);
+    }
+    if let Some(profiles) = doc
+        .get_mut("profiles")
+        .and_then(toml_edit::Item::as_table_like_mut)
+    {
+        for (_, item) in profiles.iter_mut() {
+            if let Some(t) = item.as_table_like_mut() {
+                clean(t)
+            }
+        }
+    }
+    doc["version"] = toml_edit::value(4);
+    let updated = doc.to_string();
+    ConfigFile::parse(&updated)?.validate()?;
+    let backup = path.with_extension("toml.v3.bak");
+    let mut file =
+        tempfile::NamedTempFile::new_in(path.parent().unwrap_or_else(|| Path::new(".")))?;
+    file.write_all(raw.as_bytes())?;
+    file.as_file().sync_all()?;
+    file.persist_noclobber(&backup).map_err(|e| e.error)?;
+    if std::fs::read(path)? != raw.as_bytes() {
+        return Err(crate::AdapterError::invalid_input(
+            "Configuration changed during migration",
+        ));
+    }
+    crate::fs::write_file_atomically(path, updated.as_bytes())?;
+    Ok(backup)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -282,7 +343,7 @@ mod tests {
     fn resolves_agent_defaults_profile_and_cli_overrides() {
         let config = ConfigFile::parse(
             r#"
-            version = 3
+            version = 4
             default_profile = "automatic"
 
             [defaults.agent]
@@ -313,10 +374,10 @@ mod tests {
     }
 
     #[test]
-    fn v3_uses_model_repair_names_and_rejects_former_agent_names() {
+    fn v4_uses_model_repair_names_and_rejects_former_agent_names() {
         let config = ConfigFile::parse(
             r#"
-            version = 3
+            version = 4
 
             [defaults.translation]
             model_repair = false
@@ -332,7 +393,7 @@ mod tests {
 
         for former_key in ["agent", "agent_repair_attempts"] {
             let error = ConfigFile::parse(&format!(
-                "version = 3\n[defaults.translation]\n{former_key} = false\n"
+                "version = 4\n[defaults.translation]\n{former_key} = false\n"
             ))
             .expect_err("former repair names must be rejected");
             assert!(error.to_string().contains("unknown field"));
@@ -343,14 +404,14 @@ mod tests {
     fn rejects_configuration_version_two_after_the_breaking_rename() {
         let error = ConfigFile::parse("version = 2\n")
             .expect_err("configuration version two must be rejected");
-        assert!(error.to_string().contains("expected `3`"));
+        assert!(error.to_string().contains("expected `4`"));
     }
 
     #[test]
     fn resolves_builtin_defaults_then_defaults_profile_and_cli() {
         let config = ConfigFile::parse(
             r#"
-            version = 3
+            version = 4
             default_profile = "quality"
 
             [defaults.translation]
@@ -378,7 +439,7 @@ mod tests {
             runtime_dir = "profile-runtime"
             "#,
         )
-        .expect("v3 config");
+        .expect("v4 config");
 
         let (settings, profile) = config
             .resolve(
@@ -415,7 +476,7 @@ mod tests {
     fn resolves_name_and_container_retention_policies() {
         let config = ConfigFile::parse(
             r#"
-            version = 3
+            version = 4
 
             [defaults.translation]
             preserve_names = true
@@ -442,7 +503,7 @@ mod tests {
     fn rejects_old_flat_configuration() {
         let error = ConfigFile::parse(
             r#"
-            version = 3
+            version = 4
             [profiles.openai]
             provider = "openai"
             model = "gpt"
@@ -455,7 +516,7 @@ mod tests {
     #[test]
     fn rejects_missing_or_invalid_versions_and_profiles() {
         assert!(ConfigFile::parse("[defaults.output]\nbilingual = true").is_err());
-        assert!(ConfigFile::parse("version = 4").is_err());
+        assert!(ConfigFile::parse("version = 3").is_err());
         assert!(ConfigFile::parse("version = 1").is_err());
     }
 
@@ -471,8 +532,8 @@ mod tests {
                 },
                 storage: StorageOverrides {
                     runtime_dir: Some(".runtime".into()),
-                    whisper_binary_path: Some("tools/whisper-cli".into()),
-                    whisper_models_dir: Some("models".into()),
+
+                    asr_models_dir: Some("models".into()),
                     ..StorageOverrides::default()
                 },
                 ..SettingsOverrides::default()
@@ -495,10 +556,10 @@ mod tests {
     }
 
     #[test]
-    fn v3_resolves_reusable_translator_and_reviewer_backends() {
+    fn v4_resolves_reusable_translator_and_reviewer_backends() {
         let config = ConfigFile::parse(
             r#"
-            version = 3
+            version = 4
             default_profile = "cinema"
 
             [backends.fast]
@@ -521,7 +582,7 @@ mod tests {
             mode = "cinema"
             "#,
         )
-        .expect("v3 config");
+        .expect("v4 config");
         let (settings, profile) = config
             .resolve(None, SettingsOverrides::default())
             .expect("resolve");
@@ -557,7 +618,7 @@ mod tests {
         let path = temporary_config("profile-snapshot");
         fs::write(
             &path,
-            "# preserve this comment\nversion = 3\n\n[defaults.output]\nbilingual = true\n",
+            "# preserve this comment\nversion = 4\n\n[defaults.output]\nbilingual = true\n",
         )
         .expect("write config");
         let settings = ResolvedSettings::default()

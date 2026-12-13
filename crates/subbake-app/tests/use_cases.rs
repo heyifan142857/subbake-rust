@@ -18,7 +18,7 @@ fn profile_edit_round_trips_without_erasing_unknown_to_the_form_fields() -> Test
     fs::create_dir_all(path.parent().expect("parent"))?;
     fs::write(
         &path,
-        r#"version = 3
+        r#"version = 4
 [backends.local]
 id = "mock"
 model = "before" # keep this
@@ -207,4 +207,23 @@ fn failed_quality_gate_keeps_previously_saved_subtitles() -> TestResult {
     assert!(result.is_err());
     assert_eq!(fs::read_to_string(output)?, "keep me");
     Ok(())
+}
+
+#[test]
+fn migration_backs_up_v3_and_preserves_profiles() {
+    let tmp = tempfile::tempdir().expect("temp");
+    let p = tmp.path().join("custom.toml");
+    let data = "# keep\nversion = 3\ndefault_profile='show'\n[defaults.storage]\nwhisper_binary_path='old'\n[profiles.show.transcription]\nlanguage='en'\nmodel='base'\n[profiles.show.output]\nbilingual=true\n";
+    std::fs::write(&p, data).expect("write");
+    let backup = subbake_app::configuration::migrate_v3(&p).expect("migrate");
+    assert_eq!(std::fs::read_to_string(backup).expect("backup"), data);
+    let content = std::fs::read_to_string(&p).expect("read");
+    assert!(content.contains("# keep") && !content.contains("old") && !content.contains("base"));
+    let c = subbake_app::configuration::load(&p).expect("v4");
+    let (settings, _) = c
+        .resolve(Some("show"), Default::default())
+        .expect("profile");
+    assert!(settings.output.bilingual);
+    assert_eq!(settings.transcription.language, "en");
+    assert!(subbake_app::configuration::migrate_v3(&p).is_err());
 }

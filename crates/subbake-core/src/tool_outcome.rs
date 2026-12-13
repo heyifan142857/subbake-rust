@@ -106,36 +106,6 @@ pub struct SubtitleEditToolOutcome {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WhisperToolOutcome {
-    pub status: ToolExecutionStatus,
-    pub action: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub requested_model: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub binary_path: Option<PathBuf>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub binary_exists: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub models_dir: Option<PathBuf>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub models_dir_exists: Option<bool>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub models: Vec<WhisperModelFact>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub available_models: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub available_versions: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub refresh_warning: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WhisperModelFact {
-    pub name: String,
-    pub path: PathBuf,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileToolOutcome {
     pub status: ToolExecutionStatus,
     pub action: String,
@@ -187,7 +157,6 @@ pub enum AgentToolOutcome {
     Translation(TranslationToolOutcome),
     Transcription(TranscriptionToolOutcome),
     SubtitleEdit(SubtitleEditToolOutcome),
-    Whisper(WhisperToolOutcome),
     File(FileToolOutcome),
     Profile(ProfileToolOutcome),
     Observation(ObservationToolOutcome),

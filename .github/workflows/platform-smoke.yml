@@ -18,8 +18,8 @@ env:
   RUST_TOOLCHAIN: "1.100.0"
 
 jobs:
-  whisper:
-    name: Linux x64 / real FFmpeg and whisper.cpp
+  qwen:
+    name: Linux x64 / real FFmpeg and Qwen3-ASR
     runs-on: ubuntu-22.04
     timeout-minutes: 60
 
@@ -64,6 +64,7 @@ jobs:
       - name: Run full workspace tests
         run: cargo test --workspace --no-fail-fast
 
+      - uses: astral-sh/setup-uv@v7
       - name: Run fresh install and transcription smoke test
         run: python scripts/ci/platform_smoke.py
 

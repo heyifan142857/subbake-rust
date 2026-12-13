@@ -74,7 +74,7 @@ pub use term_matcher::{TermMatch, TermMatcher};
 pub use tool_outcome::{
     AgentToolOutcome, CommandToolOutcome, FileToolOutcome, ObservationToolOutcome,
     ProfileToolOutcome, SkippedPath, SubtitleEditToolOutcome, ToolExecutionStatus,
-    TranscriptionToolOutcome, TranslationToolOutcome, WhisperModelFact, WhisperToolOutcome,
+    TranscriptionToolOutcome, TranslationToolOutcome,
 };
 pub use transcription_evaluation::{TranscriptionEvaluationReport, evaluate_transcription};
 pub use validation::{FinalValidationPolicy, validate_final_output};

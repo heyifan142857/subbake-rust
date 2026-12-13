@@ -4,9 +4,8 @@ use serde_json::Value as JsonValue;
 use subbake_adapters::{
     BatchTranslationRequest, ConfigFile, MultipleModelPolicy, ResolvedSettings, RuntimeReusePolicy,
     SettingsOverrides, SubtitleEditRequest, TranscriptionFormat, TranscriptionRequest,
-    TranscriptionSettings, TranslationRequest, WhisperAction, WhisperBuildVariant, WhisperOutcome,
-    WhisperRequest, default_whisper_binary_path_for, default_whisper_models_dir_for,
-    format_diagnostic_report, is_supported_subtitle_container_path, is_supported_subtitle_path,
+    TranscriptionSettings, TranslationRequest, format_diagnostic_report,
+    is_supported_subtitle_container_path, is_supported_subtitle_path,
 };
 use subbake_core::diagnostics::diagnose_text;
 use subbake_core::formats::{normalize_format, supported_format_from_path};
@@ -15,7 +14,6 @@ use subbake_core::{
     AgentToolOutcome, BilingualOrder, CancellationGuard, CommandToolOutcome, FileToolOutcome,
     ObservationToolOutcome, ProfileToolOutcome, SharedProgress, SkippedPath,
     SubtitleEditToolOutcome, ToolExecutionStatus, TranscriptionToolOutcome, TranslationToolOutcome,
-    WhisperModelFact, WhisperToolOutcome,
 };
 
 use crate::discovery::rank_subtitle_candidates;
@@ -299,7 +297,7 @@ pub(crate) fn execute_adapter_tool_with_services(
             let input = guard.resolve_path(&required_path(args, "path")?)?;
             let mut settings = TranscriptionSettings::default();
             if let Some(resolved) = resolved_settings {
-                subbake_adapters::apply_whisper_configuration(&mut settings, resolved);
+                subbake_adapters::apply_asr_configuration(&mut settings, resolved);
             }
             settings.multiple_model_policy = MultipleModelPolicy::PreferRanked;
             if let Some(language) = optional_argument(args, "language") {
@@ -371,125 +369,6 @@ pub(crate) fn execute_adapter_tool_with_services(
                     }),
                     file_operation: Some(snapshot),
                 },
-                Err(error) => return Err(error.into()),
-            }
-        }
-        ToolExecutor::ManageWhisper => {
-            let action = whisper_action(args)?;
-            let build_variant = optional_argument(args, "variant")
-                .map(|value| {
-                    WhisperBuildVariant::parse(value).ok_or_else(|| AgentError::InvalidInput {
-                        message: "whisper variant must be cpu, cuda, vulkan, or openblas"
-                            .to_owned(),
-                    })
-                })
-                .transpose()?
-                .unwrap_or_default();
-            let action_name = whisper_action_name(&action).to_owned();
-            let requested_model = match &action {
-                WhisperAction::DownloadModel { name } => Some(name.clone()),
-                _ => None,
-            };
-            let request = WhisperRequest {
-                action,
-                binary_path: resolved_settings.map(|settings| {
-                    let storage = &settings.storage;
-                    storage.whisper_binary_path.clone().unwrap_or_else(|| {
-                        default_whisper_binary_path_for(storage.runtime_dir.as_deref())
-                    })
-                }),
-                models_dir: resolved_settings.map(|settings| {
-                    let storage = &settings.storage;
-                    storage.whisper_models_dir.clone().unwrap_or_else(|| {
-                        default_whisper_models_dir_for(storage.runtime_dir.as_deref())
-                    })
-                }),
-                build_variant,
-            };
-            let managed = services.manage_whisper(request, cancellation, progress);
-            match managed {
-                Err(error) if error.is_cancelled() => return Err(error.into()),
-                Ok(managed) => {
-                    let (
-                        binary_path,
-                        binary_exists,
-                        models_dir,
-                        models_dir_exists,
-                        models,
-                        available_models,
-                        available_versions,
-                        refresh_warning,
-                    ) = match managed {
-                        WhisperOutcome::Status(status) => (
-                            Some(status.binary_path),
-                            Some(status.binary_exists),
-                            Some(status.models_dir),
-                            Some(status.models_dir_exists),
-                            Vec::new(),
-                            Vec::new(),
-                            Vec::new(),
-                            None,
-                        ),
-                        WhisperOutcome::ModelList(list) => (
-                            None,
-                            None,
-                            Some(list.models_dir),
-                            Some(list.models_dir_exists),
-                            list.models
-                                .into_iter()
-                                .map(|model| WhisperModelFact {
-                                    name: model.name,
-                                    path: model.path,
-                                })
-                                .collect(),
-                            list.available_models,
-                            Vec::new(),
-                            list.refresh_warning,
-                        ),
-                        WhisperOutcome::VersionList(list) => (
-                            None,
-                            None,
-                            None,
-                            None,
-                            Vec::new(),
-                            Vec::new(),
-                            list.versions
-                                .into_iter()
-                                .map(|version| {
-                                    if version.installable {
-                                        format!("{} (installable)", version.tag)
-                                    } else {
-                                        version.tag
-                                    }
-                                })
-                                .collect(),
-                            list.refresh_warning,
-                        ),
-                    };
-                    AdapterToolOutcome {
-                        outcome: AgentToolOutcome::Whisper(WhisperToolOutcome {
-                            status: if matches!(
-                                action_name.as_str(),
-                                "status" | "list_models" | "list_versions"
-                            ) {
-                                ToolExecutionStatus::Observed
-                            } else {
-                                ToolExecutionStatus::Completed
-                            },
-                            action: action_name,
-                            requested_model,
-                            binary_path,
-                            binary_exists,
-                            models_dir,
-                            models_dir_exists,
-                            models,
-                            available_models,
-                            available_versions,
-                            refresh_warning,
-                        }),
-                        file_operation: None,
-                    }
-                }
                 Err(error) => return Err(error.into()),
             }
         }
@@ -1156,45 +1035,6 @@ fn required_string(args: &JsonValue, key: &str) -> AgentResult<String> {
         })
 }
 
-fn whisper_action(args: &JsonValue) -> AgentResult<WhisperAction> {
-    match optional_string(args, "action", "status") {
-        "install" => Ok(WhisperAction::Install),
-        "update" => Ok(WhisperAction::Update),
-        "uninstall" => Ok(WhisperAction::Uninstall {
-            keep_models: args
-                .get("keep_models")
-                .and_then(JsonValue::as_bool)
-                .unwrap_or(false),
-        }),
-        "status" => Ok(WhisperAction::Status),
-        "list-versions" | "versions" => Ok(WhisperAction::ListVersions),
-        "list-models" | "models" => Ok(WhisperAction::ListModels),
-        "download" | "download_model" => Ok(WhisperAction::DownloadModel {
-            name: optional_argument(args, "model")
-                .map(|model| nonempty_value("model", model))
-                .transpose()?
-                .ok_or_else(|| AgentError::ToolArguments {
-                    message: "download requires an explicitly selected `model`".to_owned(),
-                })?,
-        }),
-        other => Err(AgentError::InvalidInput {
-            message: format!("unknown whisper action `{other}`"),
-        }),
-    }
-}
-
-fn whisper_action_name(action: &WhisperAction) -> &'static str {
-    match action {
-        WhisperAction::Status => "status",
-        WhisperAction::ListVersions => "list_versions",
-        WhisperAction::Install => "install",
-        WhisperAction::Update => "update",
-        WhisperAction::Uninstall { .. } => "uninstall",
-        WhisperAction::ListModels => "list_models",
-        WhisperAction::DownloadModel { .. } => "download_model",
-    }
-}
-
 fn resolved_translation_format(input: &Path, settings: &ResolvedSettings) -> AgentResult<String> {
     if is_supported_subtitle_container_path(input) {
         return input
@@ -1284,7 +1124,7 @@ mod tests {
     use subbake_adapters::{
         AdapterResult, BatchTranslationOutcome, SandboxedCommandOutput, SandboxedCommandRequest,
         SubtitleEditOutcome, SubtitleEditRequest, TranscriptionOutcome, TranscriptionRequest,
-        TranslationOutcome, WhisperOutcome, WhisperRequest,
+        TranslationOutcome,
     };
     use subbake_core::{
         PipelineResult, ProgressEvent, ProgressSink, ReviewStats, TaskKind, TerminologyStats, Usage,
@@ -1345,15 +1185,6 @@ mod tests {
             progress: Option<SharedProgress>,
         ) -> AdapterResult<TranscriptionOutcome> {
             TestAgentServices.transcribe(request, cancellation, progress)
-        }
-
-        fn manage_whisper(
-            &self,
-            request: WhisperRequest,
-            cancellation: &CancellationGuard,
-            progress: Option<SharedProgress>,
-        ) -> AdapterResult<WhisperOutcome> {
-            TestAgentServices.manage_whisper(request, cancellation, progress)
         }
 
         fn diagnose_path(&self, path: &Path) -> AdapterResult<String> {
@@ -1602,33 +1433,6 @@ mod tests {
         .expect("execute")
         .expect("adapter outcome");
         assert!(render_tool_outcome(&outcome.outcome).contains("Provider rate limit was hit."));
-    }
-
-    #[test]
-    fn invalid_whisper_action_is_an_error_not_success_text() {
-        let temporary = temp_root();
-        let root = temporary.path().to_path_buf();
-        fs::create_dir_all(&root).expect("create root");
-        let guard = FileGuard::new(root.clone()).expect("create file guard");
-        let error = execute_adapter_tool(
-            ToolExecutor::ManageWhisper,
-            &json!({"action": "not-a-command"}),
-            &guard,
-            &CancellationGuard::never(),
-            None,
-            None,
-        )
-        .expect_err("invalid whisper action must fail");
-        assert!(matches!(error, AgentError::InvalidInput { .. }));
-        let _ = fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn whisper_download_requires_an_explicit_model_choice() {
-        let error = whisper_action(&json!({"action": "download"}))
-            .expect_err("download without a selected model must fail");
-
-        assert!(matches!(error, AgentError::ToolArguments { .. }));
     }
 
     #[test]

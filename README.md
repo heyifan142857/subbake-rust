@@ -7,7 +7,7 @@ SubBake 是一个使用 Rust 编写的字幕翻译与音视频转写工具，提
 ## 主要功能
 
 - 翻译 SRT、VTT、ASS/SSA、TTML/DFXP 和 TXT 文件
-- 处理媒体容器中的文本字幕轨，并通过 whisper.cpp 转写音视频
+- 处理媒体容器中的文本字幕轨，并通过 Qwen3-ASR 转写音视频
 - 支持批量翻译、缓存、失败重试、断点续跑、术语表和翻译记忆
 - 提供 `economy`、`turbo` 和 `cinema` 三种翻译策略
 - 提供字幕质量检查、离线对照评估和带差异预览的字幕润色
@@ -26,7 +26,7 @@ install -Dm755 subbake-*-x86_64-unknown-linux-gnu/sbake "$HOME/.local/bin/sbake"
 sbake --version
 ```
 
-预编译包只包含 `sbake`。媒体处理需要系统提供 FFmpeg；终端代理的命令沙箱需要 bubblewrap；位图字幕 OCR 需要 Tesseract。whisper.cpp 及其模型可以由 SubBake 管理。
+预编译包只包含 `sbake`。媒体处理需要系统提供 FFmpeg；终端代理的命令沙箱需要 bubblewrap；位图字幕 OCR 需要 Tesseract。Qwen3-ASR 及其模型可以由 SubBake 管理。
 
 ### 从源码安装
 
@@ -65,12 +65,12 @@ sbake translate episode.srt --target-lang Chinese
 # 批量翻译目录中的字幕
 sbake batch ./subtitles --target-lang Chinese
 
-# 安装 whisper.cpp 和基础模型
-sbake whisper install
-sbake whisper model base
+# 需要 uv，首次安装本地语音识别和对齐模型
+sbake models install qwen3-asr-0.6b
+sbake models install qwen3-forced-aligner-0.6b
 
 # 转写音视频，或在转写后继续翻译
-sbake transcribe interview.mp4 --model base
+sbake transcribe interview.mp4 --model qwen3-asr-0.6b
 sbake pipeline interview.mp4 --transcribe-model base --target-lang Chinese
 
 # 检查字幕时间轴与可读性
@@ -84,7 +84,7 @@ sbake qa episode.srt
 SubBake 默认读取 `~/.config/subbake/config.toml`，也会识别当前目录中的 `subbake.toml` 或 `.subbake.toml`。下面是一份最小配置示例：
 
 ```toml
-version = 3
+version = 4
 default_profile = "default"
 
 [backends.primary]

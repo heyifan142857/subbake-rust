@@ -47,10 +47,10 @@ impl Fixture {
     fn raw(&self, store: &source_store::SourceStore) -> PathBuf {
         let raw =
             store.recognition_path(&chunk_descriptor(0, transcription_chunks(10_000)[0]), false);
-        let json = serde_json::json!({"model":{"multilingual":true},"result":{"language":"en"},"transcription":[{
-            "text":" Hi. Hi.", "offsets":{"from":0,"to":10000}, "tokens":[
-                {"id":1,"text":" Hi.","offsets":{"from":1000,"to":1500},"p":0.001},
-                {"id":1,"text":" Hi.","offsets":{"from":8000,"to":8500},"p":0.001}
+        let json = serde_json::json!({"language":"en","segments":[{
+            "text":" Hi. Hi.", "timing":{"start_ms":0,"end_ms":10000}, "tokens":[
+                {"id":1,"text":" Hi.","timing":{"start_ms":1000,"end_ms":1500},"probability":0.001},
+                {"id":1,"text":" Hi.","timing":{"start_ms":8000,"end_ms":8500},"probability":0.001}
             ]
         }]});
         source_store::write(&raw, &json, &CancellationGuard::never()).expect("raw JSON");
@@ -94,7 +94,7 @@ impl TranscriptionChunkObserver for Capture {
 }
 
 #[test]
-fn all_modes_and_output_formats_share_stable_cues_without_running_whisper() {
+fn all_modes_and_output_formats_share_stable_cues_without_running_inference() {
     let fixture = Fixture::new();
     fixture.raw(&fixture.store(&fixture.settings));
     let mut expected = None;
@@ -106,7 +106,7 @@ fn all_modes_and_output_formats_share_stable_cues_without_running_whisper() {
         let mut resolved = ResolvedSettings::default();
         resolved.translation.mode = mode;
         let mut settings = fixture.settings.clone();
-        apply_whisper_configuration(&mut settings, &resolved);
+        apply_asr_configuration(&mut settings, &resolved);
         for format in [
             TranscriptionFormat::Srt,
             TranscriptionFormat::Vtt,
@@ -251,18 +251,18 @@ fn cancellation_does_not_publish_cached_chunks_or_new_artifacts() {
 fn boundary_disagreement_is_reported_without_deleting_dialogue() {
     let fixture = Fixture::new();
     let store = fixture.store(&fixture.settings);
-    let chunks = transcription_chunks(800_000);
+    let chunks = transcription_chunks(160_000);
     for (index, chunk) in chunks.iter().copied().enumerate() {
         let raw = store.recognition_path(&chunk_descriptor(index, chunk), true);
         // Both independently recognized original segments own a core, but their
         // estimated edges overlap. Keep both rather than guessing which is wrong.
         let (start, end) = if index == 0 {
-            (597_000, 602_000)
+            (87_000, 92_000)
         } else {
-            (30_000, 34_000)
+            (2_000, 6_000)
         };
-        let json = serde_json::json!({"model":{"multilingual":true},"result":{"language":"en"},"transcription":[{
-            "text":"Hello.", "offsets":{"from":start,"to":end}, "tokens":[]
+        let json = serde_json::json!({"language":"en","segments":[{
+            "text":"Hello.", "timing":{"start_ms":start,"end_ms":end}, "tokens":[]
         }]});
         source_store::write(&raw, &json, &CancellationGuard::never()).expect("raw");
     }
@@ -270,7 +270,7 @@ fn boundary_disagreement_is_reported_without_deleting_dialogue() {
     let (document, _, report) = transcribe_prepared_audio_incremental(
         &fixture.binary,
         &fixture.model,
-        &PreparedAudio::borrowed(&fixture.media, Some(800_000)),
+        &PreparedAudio::borrowed(&fixture.media, Some(160_000)),
         Some("en"),
         &fixture.settings,
         &CancellationGuard::never(),
@@ -282,6 +282,6 @@ fn boundary_disagreement_is_reported_without_deleting_dialogue() {
     .expect("chunks");
     assert_eq!(document.segments.len(), 2);
     assert_eq!(report.chunks[1].boundary_overlap_ms, 2_000);
-    assert_eq!(document.segments[1].start.as_deref(), Some("00:10:10,000"));
+    assert_eq!(document.segments[1].start.as_deref(), Some("00:01:40,000"));
     assert_eq!(report.fallback_count(), 2);
 }

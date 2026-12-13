@@ -1,0 +1,91 @@
+"""SubBake local ASR protocol v1. stdout is reserved for JSON Lines."""
+import json
+import os
+import sys
+
+reply = sys.stdout
+sys.stdout = sys.stderr
+import soundfile as sf
+import torch
+from qwen_asr import Qwen3ASRModel
+
+names = dict(zip("zh en yue ar de fr es pt id it ko ru th vi ja tr hi ms nl sv da fi pl cs fil fa el ro hu mk".split(),
+                 "Chinese English Cantonese Arabic German French Spanish Portuguese Indonesian Italian Korean Russian Thai Vietnamese Japanese Turkish Hindi Malay Dutch Swedish Danish Finnish Polish Czech Filipino Persian Greek Romanian Hungarian Macedonian".split()))
+codes = {v: k for k, v in names.items()}
+aligned = set("zh yue en de es fr it pt ru ko ja".split())
+torch.set_num_threads(min(6, os.cpu_count() or 1))
+
+
+def span(start, end):
+    return dict(start_ms=round(start * 1000), end_ms=round(end * 1000))
+
+
+def recognize(model, req, precise):
+    audio, rate = sf.read(req["audio"], dtype="float32")
+    if audio.ndim > 1:
+        audio = audio.mean(axis=1)
+    lang = req["language"]
+    forced = None if lang == "auto" else names[lang]
+    if precise and not forced:
+        detected = model.transcribe(audio=(audio[:rate*12], rate))[0].language
+        lang = codes.get(detected, "auto")
+    segments = []
+    if precise and lang in aligned:
+        result = model.transcribe(audio=(audio, rate), language=names[lang], return_time_stamps=True)[0]
+        words = result.time_stamps.items if result.time_stamps else []
+        text = result.text
+        if text.strip() and not words:
+            raise ValueError("alignment")
+        offsets = []
+        pos = 0
+        for word in words:
+            start = text.casefold().find(word.text.casefold(), pos)
+            if start < 0:
+                raise ValueError("alignment")
+            offsets.append(start if offsets else 0)
+            pos = start + len(word.text)
+        offsets.append(len(text))
+        # Separate word ownership from chunk edges before Rust segmentation.
+        tokens = []
+        for i, word in enumerate(words):
+            tokens.append(dict(text=text[offsets[i]:offsets[i+1]], timing=span(word.start_time, word.end_time)))
+            if i+1 == len(words) or word.end_time - tokens[0]["timing"]["start_ms"]/1000 >= 5 or word.end_time < 2 <= words[i+1].start_time:
+                segments.append(dict(text="".join(t["text"] for t in tokens), tokens=tokens,
+                                     timing=dict(start_ms=tokens[0]["timing"]["start_ms"], end_ms=tokens[-1]["timing"]["end_ms"])))
+                tokens = []
+    else:
+        for i in range(0, len(audio), rate*6):
+            part = audio[i:i+rate*6]
+            r = model.transcribe(audio=(part, rate), language=forced)[0]
+            if r.text.strip():
+                lang = codes.get(r.language, lang)
+                segments.append(dict(text=r.text, timing=span(i/rate, (i+len(part))/rate), tokens=[]))
+    return dict(language=lang, segments=segments)
+
+
+def run():
+    model = None
+    for line in sys.stdin:
+        try:
+            req = json.loads(line)
+            if req["version"] != 1:
+                raise ValueError("protocol")
+            if req["op"] == "shutdown":
+                return
+            if model is None:
+                device = req["device"]
+                if device == "auto":
+                    device = "cuda" if torch.cuda.is_available() else "cpu"
+                if device == "cuda" and not torch.cuda.is_available():
+                    raise ValueError("CUDA unavailable")
+                kwargs = dict(dtype=torch.float32 if device == "cpu" else torch.float16, device_map=device)
+                align = req.get("aligner")
+                model = Qwen3ASRModel.from_pretrained(req["model"], **kwargs, max_new_tokens=2048,
+                    forced_aligner=align, forced_aligner_kwargs=kwargs if align else None)
+            response = dict(result=recognize(model, req, bool(align)))
+        except Exception as exc:
+            response = dict(error=str(exc) if str(exc) in ("CUDA unavailable", "alignment") else type(exc).__name__)
+        print(json.dumps(dict(version=1, **response)), file=reply, flush=True)
+
+
+run()

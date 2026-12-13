@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the opt-in real FFmpeg/whisper.cpp platform smoke test."""
+"""Run the opt-in real FFmpeg/Qwen3-ASR platform smoke test."""
 
 from __future__ import annotations
 
@@ -58,9 +58,10 @@ def main() -> None:
 
         generate_speech(source_audio)
         run("ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", source_audio, compressed_audio)
-        run(binary, "whisper", "install", "--variant", "cpu", "--runtime-dir", runtime)
-        run(binary, "whisper", "status", "--runtime-dir", runtime)
-        run(binary, "whisper", "model", "tiny.en", "--runtime-dir", runtime)
+        os.environ["XDG_DATA_HOME"] = str(work / "data")
+        for name in ("qwen3-asr-0.6b", "qwen3-forced-aligner-0.6b"):
+            run(binary, "models", "install", name)
+            run(binary, "models", "verify", name)
         run(
             binary,
             "transcribe",
@@ -68,7 +69,7 @@ def main() -> None:
             "--language",
             "en",
             "--model",
-            "tiny.en",
+            "qwen3-asr-0.6b",
             "--runtime-dir",
             runtime,
             "--output",
@@ -86,10 +87,7 @@ def main() -> None:
         if not text_lines:
             raise RuntimeError("transcription produced an SRT cue without text")
 
-        run(binary, "whisper", "uninstall", "--runtime-dir", runtime)
-        managed_binary = runtime / "whisper" / "bin" / "whisper-cli"
-        if managed_binary.exists():
-            raise RuntimeError("managed whisper binary survived uninstall")
+        run(binary, "models", "uninstall", "qwen3-asr-0.6b")
 
 
 if __name__ == "__main__":

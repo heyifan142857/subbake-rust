@@ -18,7 +18,7 @@ fn cli_exposes_redesigned_commands() {
     assert!(names.contains(&"pipeline"));
     assert!(names.contains(&"provider"));
     assert!(names.contains(&"runtime"));
-    assert!(names.contains(&"whisper"));
+    assert!(names.contains(&"models"));
     assert!(names.contains(&"qa"));
     assert!(names.contains(&"project"));
     assert!(names.contains(&"memory"));
@@ -78,7 +78,7 @@ fn edit_dry_run_validates_and_preserves_the_target() {
     let target = root.join("clip.translated.txt");
     std::fs::write(&target, "hello\n").expect("write target");
     let config = root.join("config.toml");
-    std::fs::write(&config, "version = 3\n").expect("write config");
+    std::fs::write(&config, "version = 4\n").expect("write config");
 
     subbake_cli::run(vec![
         "edit".to_owned(),
@@ -139,7 +139,7 @@ fn translate_preserves_existing_output_without_overwrite() {
     let config = root.join("config.toml");
     std::fs::write(&input, "hello\n").expect("write input");
     std::fs::write(&output, "keep me\n").expect("write existing output");
-    std::fs::write(&config, "version = 3\n").expect("write config");
+    std::fs::write(&config, "version = 4\n").expect("write config");
 
     let error = subbake_cli::run(vec![
         "translate".to_owned(),
@@ -269,44 +269,16 @@ fn runtime_clean_requires_confirmation() {
 }
 
 #[test]
-fn whisper_status_is_available_without_installation() {
-    subbake_cli::run(vec!["whisper".to_owned(), "status".to_owned()])
-        .expect("whisper status should not require installed backend");
-}
-
-#[test]
-fn whisper_model_list_is_available_without_download() {
-    subbake_cli::run(vec![
-        "whisper".to_owned(),
-        "model".to_owned(),
-        "list".to_owned(),
-    ])
-    .expect("whisper model list should not require download backend");
-}
-
-#[test]
-fn whisper_model_attempts_download() {
-    // "model unknown-name" is rejected immediately by the CLI parser
-    // as an unknown model name.
-    let error = subbake_cli::run(vec![
-        "whisper".to_owned(),
-        "model".to_owned(),
-        "nonexistentmodel12345".to_owned(),
-    ])
-    .expect_err("model download should attempt real download");
-
-    let msg = error.to_string();
-    assert!(
-        !msg.contains("pending"),
-        "should no longer be a stub: {msg}"
-    );
+fn models_status_is_available_without_installation() {
+    subbake_cli::run(vec!["models".to_owned(), "status".to_owned()])
+        .expect("models status should not require installed backend");
 }
 fn empty_config(label: &str) -> std::path::PathBuf {
     let path = std::env::temp_dir().join(format!(
         "subbake-cli-shape-{}-{label}.toml",
         std::process::id()
     ));
-    std::fs::write(&path, "version = 3\n").expect("write empty config");
+    std::fs::write(&path, "version = 4\n").expect("write empty config");
     path
 }
 

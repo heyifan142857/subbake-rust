@@ -13,5 +13,6 @@ pub use subbake_core::{
     TaskKind, TaskState,
 };
 pub use task::TaskContext;
+pub mod models;
 pub mod queue;
 pub mod workspace;

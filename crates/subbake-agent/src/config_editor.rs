@@ -99,9 +99,8 @@ macro_rules! config_fields {
             pub const fn hint(self) -> Option<&'static str> {
                 match self {
                     Self::ProviderModel => Some("Model used for translation requests"),
-                    Self::TranscriptionModel => Some("Whisper model name, for example large-v3-turbo"),
-                    Self::WhisperBinaryPath => Some("Path to an existing whisper-cli executable; the installer is optional"),
-                    Self::WhisperModelsDir => Some("Directory containing ggml-*.bin or ggml-*.gguf models"),
+                    Self::TranscriptionModel => Some("Qwen3-ASR model name, for example qwen3-asr-0.6b"),
+                    Self::AsrModelsDir => Some("Directory containing Qwen snapshots"),
                     _ => None,
                 }
             }
@@ -162,7 +161,7 @@ config_fields! {
     TranscriptionLanguage => (Transcription, "Spoken language", ConfigFieldKind::Text, ["transcription", "language"]),
     TranscriptionSegmentation => (Transcription, "Segmentation", ConfigFieldKind::Choice(&["smart", "segment"]), ["transcription", "segmentation"]),
     TranscriptionSilenceMarkers => (Transcription, "Filter silence markers", ConfigFieldKind::Boolean, ["transcription", "filter_silence_markers"]),
-    TranscriptionModel => (Transcription, "Whisper model", ConfigFieldKind::Text, ["transcription", "model"]),
+    TranscriptionModel => (Transcription, "Qwen model", ConfigFieldKind::Text, ["transcription", "model"]),
     OutputFormat => (Output, "Output format", ConfigFieldKind::Text, ["output", "format"]),
     Bilingual => (Output, "Bilingual output", ConfigFieldKind::Boolean, ["output", "bilingual"]),
     BilingualOrder => (Output, "Bilingual order", ConfigFieldKind::Choice(BILINGUAL_ORDERS), ["output", "bilingual_order"]),
@@ -170,8 +169,7 @@ config_fields! {
     PreserveSourceContainer => (Output, "Preserve source container", ConfigFieldKind::Boolean, ["output", "preserve_source_container"]),
     RuntimeDir => (Storage, "Runtime directory", ConfigFieldKind::Text, ["storage", "runtime_dir"]),
     GlossaryPath => (Storage, "Glossary path", ConfigFieldKind::Text, ["storage", "glossary_path"]),
-    WhisperBinaryPath => (Transcription, "whisper-cli path", ConfigFieldKind::Text, ["storage", "whisper_binary_path"]),
-    WhisperModelsDir => (Transcription, "Whisper models directory", ConfigFieldKind::Text, ["storage", "whisper_models_dir"]),
+    AsrModelsDir => (Transcription, "Qwen models directory", ConfigFieldKind::Text, ["storage", "asr_models_dir"]),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -447,15 +445,9 @@ fn effective_value(
             .as_ref()
             .map(|value| value.to_string_lossy().into_owned())
             .unwrap_or_default(),
-        ConfigFieldId::WhisperBinaryPath => resolved
+        ConfigFieldId::AsrModelsDir => resolved
             .storage
-            .whisper_binary_path
-            .as_ref()
-            .map(|value| value.to_string_lossy().into_owned())
-            .unwrap_or_default(),
-        ConfigFieldId::WhisperModelsDir => resolved
-            .storage
-            .whisper_models_dir
+            .asr_models_dir
             .as_ref()
             .map(|value| value.to_string_lossy().into_owned())
             .unwrap_or_default(),
@@ -553,8 +545,7 @@ fn has_override(id: ConfigFieldId, settings: &SettingsOverrides) -> bool {
         }
         ConfigFieldId::RuntimeDir => settings.storage.runtime_dir.is_some(),
         ConfigFieldId::GlossaryPath => settings.storage.glossary_path.is_some(),
-        ConfigFieldId::WhisperBinaryPath => settings.storage.whisper_binary_path.is_some(),
-        ConfigFieldId::WhisperModelsDir => settings.storage.whisper_models_dir.is_some(),
+        ConfigFieldId::AsrModelsDir => settings.storage.asr_models_dir.is_some(),
     }
 }
 
@@ -580,7 +571,7 @@ mod tests {
     fn snapshot_marks_profile_values_as_inherited_until_overridden() {
         let config = ConfigFile::parse(
             r#"
-            version = 3
+            version = 4
             default_profile = "work"
 
             [defaults.translation]
@@ -625,10 +616,10 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_exposes_translation_and_external_whisper_configuration() {
+    fn snapshot_exposes_translation_and_external_asr_configuration() {
         let config = ConfigFile::parse(
             r#"
-            version = 3
+            version = 4
             default_profile = "work"
 
             [backends.remote]
@@ -643,8 +634,7 @@ mod tests {
             model = "large-v3-turbo"
 
             [profiles.work.storage]
-            whisper_binary_path = "/opt/whisper/bin/whisper-cli"
-            whisper_models_dir = "/opt/whisper/models"
+            asr_models_dir = "/opt/qwen/models"
             "#,
         )
         .expect("parse config");
@@ -663,26 +653,11 @@ mod tests {
             field(ConfigFieldId::TranscriptionModel).value,
             "large-v3-turbo"
         );
-        assert_eq!(
-            field(ConfigFieldId::WhisperBinaryPath).value,
-            "/opt/whisper/bin/whisper-cli"
-        );
-        assert_eq!(
-            field(ConfigFieldId::WhisperModelsDir).value,
-            "/opt/whisper/models"
-        );
-        assert_eq!(
-            ConfigFieldId::WhisperBinaryPath.section(),
-            ConfigSection::Transcription
-        );
-        assert_eq!(
-            ConfigFieldId::WhisperBinaryPath.toml_key(),
-            "storage.whisper_binary_path"
-        );
+        assert_eq!(field(ConfigFieldId::AsrModelsDir).value, "/opt/qwen/models");
     }
 
     #[test]
-    fn tui_changes_write_translation_model_and_external_whisper_paths() {
+    fn tui_changes_write_translation_model_and_external_asr_paths() {
         let cases = [
             (
                 ConfigFieldId::ProviderModel,
@@ -691,18 +666,13 @@ mod tests {
             ),
             (
                 ConfigFieldId::TranscriptionModel,
-                "large-v3-turbo-q8_0",
+                "qwen3-asr-1.7b",
                 vec!["transcription", "model"],
             ),
             (
-                ConfigFieldId::WhisperBinaryPath,
-                "/usr/local/bin/whisper-cli",
-                vec!["storage", "whisper_binary_path"],
-            ),
-            (
-                ConfigFieldId::WhisperModelsDir,
-                "/srv/whisper-models",
-                vec!["storage", "whisper_models_dir"],
+                ConfigFieldId::AsrModelsDir,
+                "/srv/qwen-models",
+                vec!["storage", "asr_models_dir"],
             ),
         ];
 

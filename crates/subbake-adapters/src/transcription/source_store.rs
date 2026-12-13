@@ -9,7 +9,7 @@ use std::{
 };
 use subbake_core::{CancellationGuard, ports::RuntimeLayoutStore};
 
-pub(super) const RECOGNITION_VERSION: u64 = 1;
+pub(super) const RECOGNITION_VERSION: u64 = 2;
 
 pub(super) struct SourceStore {
     root: PathBuf,
@@ -44,10 +44,10 @@ impl SourceStore {
         }
         let identity = serde_json::json!({
             "version": RECOGNITION_VERSION,
-            "media": crate::whisper::hash_file(media, cancellation)?,
-            "model": crate::whisper::hash_file(model, cancellation)?,
-            "binary": crate::whisper::hash_file(binary, cancellation)?,
-            "whisper_version": version,
+            "media": crate::models::hash_file(media, cancellation)?,
+            "model": crate::models::hash_file(model, cancellation)?,
+            "binary": crate::models::hash_file(binary, cancellation)?,
+            "asr_version": version,
             "language": subbake_core::transcription::SpokenLanguage::parse(settings.language.as_deref().unwrap_or("Auto"))?.recognition_code(),
             "normalization": "pcm-s16le-16khz-mono-a0-v1",
         });

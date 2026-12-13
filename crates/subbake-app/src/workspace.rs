@@ -395,10 +395,7 @@ impl JobRequest {
                 }
                 if audio {
                     let mut settings = crate::transcription::TranscriptionSettings::default();
-                    crate::transcription::apply_whisper_configuration(
-                        &mut settings,
-                        &self.settings,
-                    );
+                    crate::transcription::apply_asr_configuration(&mut settings, &self.settings);
                     settings.language = Some(self.settings.translation.source_language.clone());
                     crate::transcription::transcribe(
                         crate::transcription::TranscriptionRequest {

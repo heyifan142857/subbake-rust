@@ -105,12 +105,6 @@ impl TranslationOptionGroup {
             "--runtime-dir" => {
                 overrides.storage.runtime_dir = Some(required_path(args, index, option)?)
             }
-            "--whisper-bin" => {
-                overrides.storage.whisper_binary_path = Some(required_path(args, index, option)?)
-            }
-            "--whisper-models-dir" => {
-                overrides.storage.whisper_models_dir = Some(required_path(args, index, option)?)
-            }
             "--glossary" => {
                 overrides.storage.glossary_path = Some(required_path(args, index, option)?)
             }

@@ -692,7 +692,7 @@ mod tests {
     }
 
     #[test]
-    fn normalizes_whisper_style_ordinals_percentages_dozens_and_countdowns() {
+    fn normalizes_spoken_ordinals_percentages_dozens_and_countdowns() {
         for (left, right) in [
             ("But you're the ten.", "但你是那第十个。"),
             (
@@ -717,7 +717,7 @@ mod tests {
     }
 
     #[test]
-    fn still_rejects_real_changes_in_normalized_whisper_style_numbers() {
+    fn still_rejects_real_changes_in_normalized_spoken_numbers() {
         for (left, right) in [
             ("But you're the ten.", "但你是那第十一个。"),
             ("there's even a one percent chance", "有百分之二的机会。"),

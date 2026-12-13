@@ -104,10 +104,7 @@ impl ToolRunner {
             }
             return Ok(outcome.outcome);
         }
-        let adapter_settings = if matches!(
-            executor,
-            ToolExecutor::TranscribeAudio | ToolExecutor::ManageWhisper
-        ) {
+        let adapter_settings = if matches!(executor, ToolExecutor::TranscribeAudio) {
             Some(
                 ProfileCoordinator::new(&engine.project_root, engine.session.as_ref())
                     .active_settings()?,

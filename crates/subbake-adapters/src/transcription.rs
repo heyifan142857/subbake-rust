@@ -1,4 +1,4 @@
-// Media transcription through the local whisper.cpp sidecar.
+// Media transcription through the local Qwen3-ASR sidecar.
 //
 // Orchestration: ffmpeg audio extraction (video-only) → backend transcribe → render.
 
@@ -22,21 +22,13 @@ use crate::error::{AdapterError, AdapterResult};
 use crate::fs::{read_document, render_and_write_document};
 use crate::process::ProcessSupervisor;
 use crate::settings::{ResolvedSettings, StorageSettings};
-use crate::whisper::{
-    default_whisper_binary_path_for, default_whisper_models_dir_for, verify_whisper_cli,
-};
-
-mod model_resolution;
+mod qwen;
 #[cfg(test)]
 mod regression_tests;
 mod source_store;
-mod whisper_json;
-
-use model_resolution::{ResolvedWhisperModel, locate_whisper_binary, resolve_whisper_model};
-
-const LONG_AUDIO_THRESHOLD_MS: u64 = 12 * 60 * 1_000;
-const TRANSCRIPTION_CHUNK_MS: u64 = 10 * 60 * 1_000;
-const TRANSCRIPTION_OVERLAP_MS: u64 = 30 * 1_000;
+const LONG_AUDIO_THRESHOLD_MS: u64 = 90_000;
+const TRANSCRIPTION_CHUNK_MS: u64 = 90_000;
+const TRANSCRIPTION_OVERLAP_MS: u64 = 2_000;
 const MAX_UNCOVERED_TRAILING_MS: u64 = 30 * 60 * 1_000;
 
 // ---------------------------------------------------------------------------
@@ -57,8 +49,9 @@ pub struct TranscriptionSettings {
     pub model: Option<String>,
     pub output_format: TranscriptionFormat,
     pub sidecar_path: Option<PathBuf>,
-    pub whisper_binary_path: Option<PathBuf>,
-    pub whisper_models_dir: Option<PathBuf>,
+    pub device: String,
+    pub approximate: bool,
+    pub asr_models_dir: Option<PathBuf>,
     pub runtime_dir: Option<PathBuf>,
     pub multiple_model_policy: MultipleModelPolicy,
     pub segmentation: Option<Segmentation>,
@@ -140,8 +133,9 @@ impl Default for TranscriptionSettings {
             model: None,
             output_format: TranscriptionFormat::Srt,
             sidecar_path: None,
-            whisper_binary_path: None,
-            whisper_models_dir: None,
+            device: "auto".into(),
+            approximate: false,
+            asr_models_dir: None,
             runtime_dir: None,
             multiple_model_policy: MultipleModelPolicy::RequireExplicit,
             segmentation: None,
@@ -172,159 +166,6 @@ impl TranscriptionSettings {
 }
 
 // ---------------------------------------------------------------------------
-// whisper.cpp backend (local subprocess)
-// ---------------------------------------------------------------------------
-
-pub struct WhisperCppTranscriber {
-    binary: PathBuf,
-    model_path: PathBuf,
-    extra_args: Vec<String>,
-    progress: SharedProgress,
-    threads: usize,
-    progress_start: u64,
-    progress_end: u64,
-}
-
-impl WhisperCppTranscriber {
-    pub fn new(binary: PathBuf, model_path: PathBuf, extra_args: Vec<String>) -> Self {
-        Self {
-            binary,
-            model_path,
-            extra_args,
-            progress: std::sync::Arc::new(NoopProgress),
-            threads: default_whisper_threads(),
-            progress_start: 0,
-            progress_end: 100,
-        }
-    }
-
-    fn with_progress(mut self, progress: SharedProgress) -> Self {
-        self.progress = progress;
-        self
-    }
-
-    fn with_progress_window(mut self, start: u64, end: u64) -> Self {
-        self.progress_start = start.min(100);
-        self.progress_end = end.clamp(self.progress_start, 100);
-        self
-    }
-
-    fn mapped_progress(&self, current: u64) -> u64 {
-        self.progress_start + current.min(100) * (self.progress_end - self.progress_start) / 100
-    }
-}
-
-impl TranscriberBackend for WhisperCppTranscriber {
-    type Error = AdapterError;
-
-    fn transcribe_cancellable(
-        &self,
-        audio_path: &Path,
-        language: &SpokenLanguage,
-        cancellation: &CancellationGuard,
-    ) -> AdapterResult<RecognitionResult> {
-        check_cancelled(cancellation)?;
-        let output_dir = audio_path.parent().unwrap_or_else(|| Path::new("."));
-        let base_name = audio_path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("audio");
-        let output_base = output_dir.join(base_name);
-        let threads = self.threads.to_string();
-
-        let mut cmd = Command::new(&self.binary);
-        cmd.args([
-            "-m",
-            &self.model_path.to_string_lossy(),
-            "-f",
-            &audio_path.to_string_lossy(),
-            "--output-file",
-            &output_base.to_string_lossy(),
-            "--threads",
-            &threads,
-        ]);
-        cmd.args([
-            "--output-json-full",
-            "--language",
-            language.recognition_code(),
-        ]);
-        for arg in &self.extra_args {
-            cmd.arg(arg);
-        }
-        cmd.args(["--print-progress", "--no-prints"]);
-
-        let mut last_progress = 0_u64;
-        let out = ProcessSupervisor::run_with_stderr_lines(
-            &mut cmd,
-            cancellation,
-            "whisper.cpp execution",
-            |line| {
-                let Some(current) = parse_whisper_progress(line) else {
-                    return;
-                };
-                if current <= last_progress {
-                    return;
-                }
-                last_progress = current;
-                self.progress.emit(ProgressEvent::running(
-                    TaskKind::Transcription,
-                    "TRANSCRIBE",
-                    self.mapped_progress(current),
-                    Some(100),
-                    ProgressUnit::Percent,
-                ));
-            },
-        )?;
-        if !out.status.success() {
-            return Err(AdapterError::ChildProcess {
-                program: "whisper.cpp",
-                status: out.status.code(),
-                message: String::from_utf8_lossy(&out.stderr).into_owned(),
-            });
-        }
-        if last_progress < 100 {
-            self.progress.emit(ProgressEvent::running(
-                TaskKind::Transcription,
-                "TRANSCRIBE",
-                self.progress_end,
-                Some(100),
-                ProgressUnit::Percent,
-            ));
-        }
-
-        let generated = output_base.with_extension("json");
-        if !generated.is_file() {
-            return Err(AdapterError::invalid_input(child_diagnostics(
-                &out,
-                "whisper.cpp did not create its JSON output",
-            )));
-        }
-        let bytes = fs::read(&generated)?;
-        whisper_json::parse(&bytes, language)
-    }
-}
-
-fn default_whisper_threads() -> usize {
-    std::thread::available_parallelism()
-        .map(|parallelism| recommended_whisper_threads(parallelism.get()))
-        .unwrap_or(4)
-}
-
-fn recommended_whisper_threads(parallelism: usize) -> usize {
-    (parallelism / 2).clamp(1, 16)
-}
-
-fn parse_whisper_progress(line: &str) -> Option<u64> {
-    line.split_once("progress =")
-        .and_then(|(_, value)| value.trim().strip_suffix('%'))
-        .and_then(|value| value.trim().parse::<u64>().ok())
-        .map(|value| value.min(100))
-}
-
-// ---------------------------------------------------------------------------
-// Orchestration
-// ---------------------------------------------------------------------------
-
 pub fn transcribe_media(request: TranscriptionRequest) -> AdapterResult<TranscriptionOutcome> {
     transcribe_media_cancellable(request, &CancellationGuard::never())
 }
@@ -463,7 +304,7 @@ pub fn transcribe_media_cancellable_with_progress_and_quality(
     Ok(TranscriptionOutcome {
         output_path,
         language,
-        provider: "whisper_cpp".to_owned(),
+        provider: "qwen3_asr".to_owned(),
         model: effective_model,
         model_auto_selected,
         output_format: fmt,
@@ -487,7 +328,7 @@ fn enforce_quality_gate(report: &QualityReport, gate: QualityGate) -> AdapterRes
 
 /// Transcribe media without publishing a user-visible subtitle file. Stable
 /// core chunks are delivered as soon as their overlap ownership is final.
-/// The observer may return persisted chunks to resume whisper independently
+/// The observer may return persisted chunks to resume recognition independently
 /// from downstream translation.
 pub(crate) fn transcribe_media_incremental_with_progress(
     mut request: TranscriptionRequest,
@@ -551,16 +392,42 @@ pub(crate) fn transcribe_media_incremental_with_progress(
         Some(100),
         ProgressUnit::Percent,
     ));
-    let ResolvedWhisperModel {
-        name: effective_model,
-        path: model_path,
-        auto_selected: model_auto_selected,
-    } = resolve_whisper_model(&request.settings)?;
-    let binary = locate_whisper_binary(&request.settings)?;
-    let version = verify_whisper_cli(&binary, cancellation)?;
+    let model_auto_selected = request.settings.model.is_none();
+    let effective_model = request
+        .settings
+        .model
+        .clone()
+        .unwrap_or_else(|| "qwen3-asr-0.6b".into());
+    let folder = match effective_model.to_lowercase().as_str() {
+        "qwen3-asr-0.6b" => "Qwen3-ASR-0.6B",
+        "qwen3-asr-1.7b" => "Qwen3-ASR-1.7B",
+        _ => {
+            return Err(AdapterError::invalid_input(
+                "Select qwen3-asr-0.6b or qwen3-asr-1.7b",
+            ));
+        }
+    };
+    let model_path = request
+        .settings
+        .asr_models_dir
+        .clone()
+        .unwrap_or_else(crate::models::directory)
+        .join(folder);
+    let binary = crate::models::python();
+    if !binary.is_file() || !model_path.join("config.json").is_file() {
+        return Err(AdapterError::invalid_input(format!(
+            "Install the local runtime and model with sbake models install {effective_model}"
+        )));
+    }
+    let version = format!(
+        "qwen-asr-0.0.6-v1-90s-2s-{folder}-{}-{:?}-{}",
+        request.settings.device,
+        qwen::aligner(&model_path, &request.settings),
+        include_str!("models.json")
+    );
     let store = source_store::SourceStore::new(
         &request.media_path,
-        &model_path,
+        &model_path.join("config.json"),
         &binary,
         &version,
         &request.settings,
@@ -582,7 +449,7 @@ pub(crate) fn transcribe_media_incremental_with_progress(
     Ok(IncrementalTranscriptionOutcome {
         document,
         language,
-        provider: "whisper_cpp".to_owned(),
+        provider: "qwen3_asr".to_owned(),
         model: effective_model,
         model_auto_selected,
         output_format: request.settings.output_format,
@@ -816,6 +683,13 @@ fn transcribe_prepared_audio_incremental(
     let mut cleanup = TranscriptionCleanupStats::default();
     let mut raw_last_timestamp = None;
     for (index, chunk) in chunks.iter().copied().enumerate() {
+        progress.emit(ProgressEvent::running(
+            TaskKind::Transcription,
+            "RECOGNIZE",
+            100 * index as u64 / chunks.len() as u64,
+            Some(100),
+            ProgressUnit::Percent,
+        ));
         check_cancelled(cancellation)?;
         let descriptor = chunk_descriptor(index, chunk);
         let raw_path = store.recognition_path(&descriptor, long_audio);
@@ -830,7 +704,8 @@ fn transcribe_prepared_audio_incremental(
             cached
         } else {
             let mut recognition = if store.use_cache && raw_path.is_file() {
-                whisper_json::parse(&fs::read(&raw_path)?, &language)?
+                serde_json::from_slice::<RecognitionResult>(&fs::read(&raw_path)?)
+                    .map_err(|_| AdapterError::invalid_input("Invalid recognition cache"))?
             } else {
                 let audio_path = temporary.path().join(format!("chunk-{index:04}.wav"));
                 if long_audio {
@@ -838,33 +713,14 @@ fn transcribe_prepared_audio_incremental(
                 } else {
                     fs::copy(prepared_audio.path(), &audio_path)?;
                 }
-                let transcriber = WhisperCppTranscriber::new(
-                    binary.to_path_buf(),
-                    model_path.to_path_buf(),
-                    if long_audio {
-                        vec!["--max-context".to_owned(), "0".to_owned()]
-                    } else {
-                        Vec::new()
-                    },
-                )
-                .with_progress(progress.clone())
-                .with_progress_window(
-                    index as u64 * 100 / chunks.len() as u64,
-                    (index as u64 + 1) * 100 / chunks.len() as u64,
-                );
-                let recognition =
-                    transcriber.transcribe_cancellable(&audio_path, &language, cancellation)?;
+                let recognition = qwen::Qwen {
+                    binary,
+                    model: model_path,
+                    settings,
+                }
+                .transcribe_cancellable(&audio_path, &language, cancellation)?;
                 if store.use_cache {
-                    source_store::write_bytes(
-                        &raw_path,
-                        &fs::read(audio_path.with_extension("json"))?,
-                        cancellation,
-                    )?;
-                    source_store::write(
-                        &raw_path.with_file_name("recognition.json"),
-                        &recognition,
-                        cancellation,
-                    )?;
+                    source_store::write(&raw_path, &recognition, cancellation)?;
                 }
                 recognition
             };
@@ -1170,7 +1026,7 @@ fn validate_transcription_coverage(
         return Ok(());
     }
     Err(AdapterError::invalid_input(format!(
-        "transcription is incomplete: the media is {}, but the last retained cue ends at {} ({} missing at the end); raw output reached {} and {} suspected repeated cues were retained. No output was written. This usually indicates a Whisper hallucination loop",
+        "transcription is incomplete: the media is {}, but the last retained cue ends at {} ({} missing at the end); raw output reached {} and {} suspected repeated cues were retained. No output was written. Check the audio and retry recognition",
         display_duration(duration_ms),
         display_duration(last_timestamp),
         display_duration(trailing_gap),
@@ -1595,32 +1451,23 @@ fn wav_duration_ms(path: &Path) -> Option<u64> {
     }
 }
 
-pub fn apply_whisper_storage(transcription: &mut TranscriptionSettings, storage: &StorageSettings) {
+pub fn apply_asr_storage(transcription: &mut TranscriptionSettings, storage: &StorageSettings) {
     transcription.runtime_dir.get_or_insert_with(|| {
         storage
             .runtime_dir
             .clone()
             .unwrap_or_else(|| PathBuf::from(".subbake"))
     });
-    transcription.whisper_binary_path.get_or_insert_with(|| {
-        storage
-            .whisper_binary_path
-            .clone()
-            .unwrap_or_else(|| default_whisper_binary_path_for(storage.runtime_dir.as_deref()))
-    });
-    transcription.whisper_models_dir.get_or_insert_with(|| {
-        storage
-            .whisper_models_dir
-            .clone()
-            .unwrap_or_else(|| default_whisper_models_dir_for(storage.runtime_dir.as_deref()))
-    });
+    if transcription.asr_models_dir.is_none() {
+        transcription.asr_models_dir = storage.asr_models_dir.clone();
+    }
 }
 
-pub fn apply_whisper_configuration(
+pub fn apply_asr_configuration(
     transcription: &mut TranscriptionSettings,
     settings: &ResolvedSettings,
 ) {
-    apply_whisper_storage(transcription, &settings.storage);
+    apply_asr_storage(transcription, &settings.storage);
     if transcription.language.is_none() {
         transcription.language = Some(settings.transcription.language.clone());
     }
@@ -1729,7 +1576,7 @@ mod tests {
     #[test]
     fn cleanup_removes_silence_markers_but_retains_repeated_dialogue() {
         let mut document = SubtitleDocument {
-            path: PathBuf::from("whisper.srt"),
+            path: PathBuf::from("asr.srt"),
             format: "srt".to_owned(),
             segments: ["[BLANK_AUDIO]", "Hello", "Hello", "Hello"]
                 .into_iter()
@@ -1758,7 +1605,7 @@ mod tests {
     #[test]
     fn postprocessing_normalizes_spacing_and_preserves_speaker_labels() {
         let mut document = SubtitleDocument {
-            path: PathBuf::from("whisper.srt"),
+            path: PathBuf::from("asr.srt"),
             format: "srt".to_owned(),
             segments: vec![SubtitleSegment {
                 id: "1".to_owned(),
@@ -1788,46 +1635,46 @@ mod tests {
 
     #[test]
     fn long_audio_chunks_overlap_without_hard_cutting_the_core_boundary() {
-        let chunks = transcription_chunks(25 * 60 * 1_000);
+        let chunks = transcription_chunks(240_000);
         assert_eq!(chunks.len(), 3);
         assert_eq!(
             chunks[0],
             TranscriptionChunk {
                 input_start_ms: 0,
-                input_end_ms: 630_000,
+                input_end_ms: 92_000,
                 core_start_ms: 0,
-                core_end_ms: 600_000,
+                core_end_ms: 90_000,
             }
         );
         assert_eq!(
             chunks[1],
             TranscriptionChunk {
-                input_start_ms: 570_000,
-                input_end_ms: 1_230_000,
-                core_start_ms: 600_000,
-                core_end_ms: 1_200_000,
+                input_start_ms: 88_000,
+                input_end_ms: 182_000,
+                core_start_ms: 90_000,
+                core_end_ms: 180_000,
             }
         );
-        assert_eq!(chunks[2].input_start_ms, 1_170_000);
-        assert_eq!(chunks[2].core_end_ms, 1_500_000);
+        assert_eq!(chunks[2].input_start_ms, 178_000);
+        assert_eq!(chunks[2].core_end_ms, 240_000);
     }
 
     #[test]
     fn overlap_merge_keeps_cross_boundary_dialogue_once() {
         use subbake_core::transcription::TimeSpan;
-        let chunks = transcription_chunks(1_500_000);
+        let chunks = transcription_chunks(240_000);
         assert!(!owns_original_segment(
             TimeSpan {
-                start_ms: 598_000,
-                end_ms: 603_000
+                start_ms: 89_000,
+                end_ms: 92_000
             },
             chunks[0],
             false
         ));
         assert!(owns_original_segment(
             TimeSpan {
-                start_ms: 28_000,
-                end_ms: 33_000
+                start_ms: 1_000,
+                end_ms: 4_000
             },
             chunks[1],
             false
@@ -1835,8 +1682,8 @@ mod tests {
         // Ownership must precede splitting: the first child's midpoint is on the other side.
         assert!(!owns_original_segment(
             TimeSpan {
-                start_ms: 28_000,
-                end_ms: 29_000
+                start_ms: 1_000,
+                end_ms: 1_500
             },
             chunks[1],
             false
@@ -1846,7 +1693,7 @@ mod tests {
     #[test]
     fn incomplete_long_transcription_is_rejected_before_rendering() {
         let document = SubtitleDocument {
-            path: PathBuf::from("whisper.srt"),
+            path: PathBuf::from("asr.srt"),
             format: "srt".to_owned(),
             segments: vec![timed_segment(
                 "1",
@@ -1953,120 +1800,6 @@ mod tests {
         assert!(!is_wav_ext(Path::new("x.mp4")));
     }
 
-    #[test]
-    fn whisper_progress_parser_accepts_cli_callback_lines() {
-        assert_eq!(
-            parse_whisper_progress("whisper_print_progress_callback: progress =  42%"),
-            Some(42)
-        );
-        assert_eq!(parse_whisper_progress("progress = 100%"), Some(100));
-        assert_eq!(parse_whisper_progress("system_info: threads = 16"), None);
-    }
-
-    #[test]
-    fn whisper_thread_default_uses_half_the_parallelism_with_a_safe_cap() {
-        assert_eq!(recommended_whisper_threads(1), 1);
-        assert_eq!(recommended_whisper_threads(8), 4);
-        assert_eq!(recommended_whisper_threads(32), 16);
-        assert_eq!(recommended_whisper_threads(128), 16);
-    }
-
-    #[test]
-    fn explicit_model_wins_over_automatic_selection() {
-        let root = model_dir("explicit", &["small", "medium-q8_0"]);
-        let settings = TranscriptionSettings {
-            model: Some("medium-q8_0".to_owned()),
-            whisper_models_dir: Some(root.clone()),
-            ..TranscriptionSettings::default()
-        };
-
-        let selected = resolve_whisper_model(&settings).expect("resolve explicit model");
-        let _ = fs::remove_dir_all(root);
-
-        assert_eq!(selected.name, "medium-q8_0");
-        assert!(!selected.auto_selected);
-    }
-
-    #[test]
-    fn one_installed_model_is_selected_automatically() {
-        let root = model_dir("single", &["large-v3-turbo-q8_0"]);
-        let settings = TranscriptionSettings {
-            whisper_models_dir: Some(root.clone()),
-            ..TranscriptionSettings::default()
-        };
-
-        let selected = resolve_whisper_model(&settings).expect("resolve only model");
-        let _ = fs::remove_dir_all(root);
-
-        assert_eq!(selected.name, "large-v3-turbo-q8_0");
-        assert!(selected.auto_selected);
-    }
-
-    #[test]
-    fn exact_small_is_preferred_when_multiple_models_are_installed() {
-        let root = model_dir("small-default", &["medium", "small", "base"]);
-        let settings = TranscriptionSettings {
-            whisper_models_dir: Some(root.clone()),
-            ..TranscriptionSettings::default()
-        };
-
-        let selected = resolve_whisper_model(&settings).expect("resolve small default");
-        let _ = fs::remove_dir_all(root);
-
-        assert_eq!(selected.name, "small");
-        assert!(selected.auto_selected);
-    }
-
-    #[test]
-    fn agent_policy_ranks_families_and_variants_deterministically() {
-        let root = model_dir(
-            "ranked",
-            &["medium", "base", "small-q5_1", "small-q8_0", "small.en"],
-        );
-        let settings = TranscriptionSettings {
-            whisper_models_dir: Some(root.clone()),
-            multiple_model_policy: MultipleModelPolicy::PreferRanked,
-            ..TranscriptionSettings::default()
-        };
-
-        let selected = resolve_whisper_model(&settings).expect("resolve ranked model");
-        let _ = fs::remove_dir_all(root);
-
-        assert_eq!(selected.name, "small-q8_0");
-        assert!(selected.auto_selected);
-    }
-
-    #[test]
-    fn cli_policy_lists_installed_models_when_multiple_need_a_choice() {
-        let root = model_dir("multiple", &["medium", "base-q8_0"]);
-        let settings = TranscriptionSettings {
-            whisper_models_dir: Some(root.clone()),
-            ..TranscriptionSettings::default()
-        };
-
-        let error = resolve_whisper_model(&settings).expect_err("CLI should require a choice");
-        let _ = fs::remove_dir_all(root);
-        let message = error.to_string();
-
-        assert!(message.contains("multiple whisper.cpp models"));
-        assert!(message.contains("base-q8_0"));
-        assert!(message.contains("medium"));
-    }
-
-    #[test]
-    fn no_installed_models_explains_how_to_download_one() {
-        let root = t("no-models");
-        let settings = TranscriptionSettings {
-            whisper_models_dir: Some(root),
-            ..TranscriptionSettings::default()
-        };
-
-        let error = resolve_whisper_model(&settings).expect_err("missing models should fail");
-
-        assert!(error.to_string().contains("whisper model list"));
-    }
-
-    #[cfg(unix)]
     #[test]
     fn compressed_audio_is_normalized_with_progress_and_cleaned_on_drop() {
         use std::os::unix::fs::PermissionsExt;
@@ -2297,100 +2030,6 @@ mod tests {
     }
 
     #[cfg(unix)]
-    #[test]
-    fn whisper_cpp_fake_cli_uses_supported_arguments_and_drains_output() {
-        use std::os::unix::fs::PermissionsExt;
-        use std::sync::{Arc, Mutex};
-
-        #[derive(Default)]
-        struct Recorder(Mutex<Vec<ProgressEvent>>);
-        impl subbake_core::ProgressSink for Recorder {
-            fn emit(&self, event: ProgressEvent) {
-                self.0.lock().expect("progress lock").push(event);
-            }
-        }
-
-        let root = t("fake-whisper-cli");
-        fs::create_dir_all(&root).expect("create root");
-        let binary = root.join("whisper-cli");
-        let script = r#"#!/bin/sh
-if [ "$1" = "--version" ]; then echo "whisper.cpp version: fake-1"; exit 0; fi
-if [ "$1" = "--help" ]; then
-  echo "--model --file --output-file --output-json-full --language --threads --print-progress --no-prints --max-context" >&2
-  exit 0
-fi
-output=""
-format=""
-language=""
-threads=""
-print_progress=0
-while [ "$#" -gt 0 ]; do
-  case "$1" in
-    -os) echo "unexpected legacy -os" >&2; exit 17 ;;
-    --output-file) shift; output="$1" ;;
-    --output-json-full) format="json" ;;
-    --language) shift; language="$1" ;;
-    --threads) shift; threads="$1" ;;
-    --print-progress) print_progress=1 ;;
-    --vad|--vad-model|--vad-*) echo "unexpected VAD option $1" >&2; exit 20 ;;
-  esac
-  shift
-done
-if [ -z "$threads" ]; then echo "missing --threads" >&2; exit 18; fi
-if [ "$print_progress" -ne 1 ]; then echo "missing --print-progress" >&2; exit 19; fi
-i=0
-while [ "$i" -lt 20000 ]; do echo "diagnostic-$i" >&2; i=$((i + 1)); done
-echo "whisper_print_progress_callback: progress =  25%" >&2
-echo "whisper_print_progress_callback: progress = 100%" >&2
-if [ "$format" != "json" ]; then exit 21; fi
-if [ "$language" != "en" ]; then exit 22; fi
-printf '%s' '{"model":{"multilingual":true},"result":{"language":"en"},"transcription":[{"text":"hello","offsets":{"from":0,"to":1000},"tokens":[{"id":123,"text":"hello","offsets":{"from":0,"to":1000},"p":0.001}]}]}' > "${output}.json"
-"#;
-        fs::write(&binary, script).expect("write fake CLI");
-        fs::set_permissions(&binary, fs::Permissions::from_mode(0o755)).expect("chmod fake CLI");
-        let audio = root.join("audio.wav");
-        let model = root.join("ggml-fake.bin");
-        fs::write(&audio, b"fake audio").expect("write audio");
-        fs::write(&model, b"fake model").expect("write model");
-
-        let output = root.join("result.srt");
-        let recorder = Arc::new(Recorder::default());
-        let progress: SharedProgress = recorder.clone();
-        let outcome = transcribe_media_cancellable_with_progress(
-            TranscriptionRequest {
-                media_path: audio,
-                output_path: Some(output.clone()),
-                overwrite: true,
-                settings: TranscriptionSettings {
-                    language: Some("en".to_owned()),
-                    model: Some("fake".to_owned()),
-                    whisper_binary_path: Some(binary),
-                    whisper_models_dir: Some(root.clone()),
-                    ..TranscriptionSettings::default()
-                },
-            },
-            &CancellationGuard::never(),
-            progress,
-        )
-        .expect("fake CLI transcription");
-        let content = fs::read_to_string(&output).expect("read rendered output");
-
-        assert_eq!(outcome.subtitle_entries, 1);
-        assert!(content.contains("hello"));
-        assert!(
-            recorder
-                .0
-                .lock()
-                .expect("progress lock")
-                .iter()
-                .any(|event| event.stage == "TRANSCRIBE"
-                    && event.current == 25
-                    && event.total == Some(100)
-                    && event.unit == ProgressUnit::Percent)
-        );
-        let _ = fs::remove_dir_all(&root);
-    }
-
     fn t(l: &str) -> PathBuf {
         let n = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -2409,14 +2048,5 @@ printf '%s' '{"model":{"multilingual":true},"result":{"language":"en"},"transcri
             settings: None,
             semantic: Default::default(),
         }
-    }
-
-    fn model_dir(label: &str, models: &[&str]) -> PathBuf {
-        let root = t(label);
-        fs::create_dir_all(&root).expect("create model directory");
-        for model in models {
-            fs::write(root.join(format!("ggml-{model}.bin")), b"model").expect("write model");
-        }
-        root
     }
 }

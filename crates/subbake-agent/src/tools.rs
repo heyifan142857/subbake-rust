@@ -15,7 +15,6 @@ pub enum ToolKind {
     Browse,
     FileOp,
     Profile,
-    ManageWhisper,
     Command,
 }
 
@@ -57,7 +56,6 @@ pub(crate) enum ToolExecutor {
     TranslateSeries,
     EditSubtitle,
     TranscribeAudio,
-    ManageWhisper,
     InspectMedia,
     DiagnosePath,
     DiagnoseText,
@@ -132,16 +130,7 @@ impl ToolHandler {
                 .and_then(serde_json::Value::as_object)
                 .is_some_and(|outputs| !outputs.is_empty());
         }
-        if self.executor != ToolExecutor::ManageWhisper {
-            return self.spec.mutating;
-        }
-        !matches!(
-            arguments
-                .get("action")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or("status"),
-            "status" | "list-models" | "models" | "list-versions" | "versions"
-        )
+        self.spec.mutating
     }
 
     pub(crate) fn requires_approval_with(&self, arguments: &serde_json::Value) -> bool {
@@ -510,27 +499,6 @@ const DELETE_EXTERNAL_PATH_ARGS: &[ToolArgSpec] = &[
 ];
 const DIAGNOSE_TEXT_ARGS: &[ToolArgSpec] = &[arg("text", StringArg, true, "diagnostic text")];
 const SWITCH_PROFILE_ARGS: &[ToolArgSpec] = &[arg("name", StringArg, true, "profile name")];
-const MANAGE_WHISPER_ARGS: &[ToolArgSpec] = &[
-    arg(
-        "action",
-        StringArg,
-        false,
-        "status, list-versions, install, update, uninstall, list-models, or download",
-    ),
-    arg(
-        "keep_models",
-        BooleanArg,
-        false,
-        "keep models when uninstalling",
-    ),
-    arg("model", StringArg, false, "model name to download"),
-    arg(
-        "variant",
-        StringArg,
-        false,
-        "install variant: cpu, cuda, vulkan, or openblas",
-    ),
-];
 const RUN_COMMAND_ARGS: &[ToolArgSpec] = &[
     arg(
         "command",
@@ -661,17 +629,6 @@ pub(crate) const ALL_TOOL_HANDLERS: &[ToolHandler] = &[
         "Transcribe a media file to subtitles. When an existing subtitle request encounters bitmap-only subtitles, this tool is unavailable until the runtime obtains current-task source-substitution approval. When the model is omitted, use the configured model or deterministically select an installed model; explicitly tell the user when the result says model_auto_selected=true.",
         TRANSCRIBE_AUDIO_ARGS,
         TranscribeAudio
-    ),
-    tool!(
-        "manage_whisper",
-        ManageWhisper,
-        true,
-        true,
-        false,
-        true,
-        "Manage local whisper.cpp. Do not inspect or install Whisper as a workaround for bitmap-only subtitles before the runtime obtains current-task source-substitution approval. status, list-models, and list-versions are read-only checks and should be followed immediately by the next task action. For an install request: install the CLI, then call list-models and present the transcription models to the user; do not choose or download a transcription model until the user selects one. Use list-versions to fetch upstream releases.",
-        MANAGE_WHISPER_ARGS,
-        ManageWhisper
     ),
     tool!(
         "inspect_media",
@@ -1204,21 +1161,6 @@ mod tests {
                     "recursive":false
                 }))
         );
-    }
-
-    #[test]
-    fn whisper_observations_are_read_only_but_asset_changes_require_approval() {
-        let spec = find_tool_handler("manage_whisper").expect("manage_whisper");
-        for action in ["status", "list-models", "list-versions"] {
-            let arguments = serde_json::json!({"action": action});
-            assert!(!spec.mutates_with(&arguments));
-            assert!(!spec.requires_approval_with(&arguments));
-        }
-        for action in ["install", "update", "uninstall", "download"] {
-            let arguments = serde_json::json!({"action": action});
-            assert!(spec.mutates_with(&arguments));
-            assert!(spec.requires_approval_with(&arguments));
-        }
     }
 
     #[test]

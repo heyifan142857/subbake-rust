@@ -7,7 +7,7 @@ SubBake supports Linux only.
 
 ## Public preview baseline
 
-- Configuration files use `version = 3`. Older pre-release configuration
+- Configuration files use `version = 4`. Older pre-release configuration
   versions are rejected with an explicit error instead of being reinterpreted.
 - Translation model-output repair uses `translation.model_repair` and
   `translation.model_repair_attempts`; the former `agent` names are not accepted.
@@ -18,7 +18,7 @@ SubBake supports Linux only.
 
 ## Transcription contract changes after alpha.1
 
-- whisper.cpp must support full JSON (`--output-json-full`) and `--language`;
+- Qwen3-ASR uses a local Python 3.12 worker and a versioned JSON Lines protocol.
   direct SRT/VTT output is no longer the recognition interchange format.
 - `transcription.language` defaults to `Auto`; an explicit CLI/tool Auto wins
   over a profile language. `transcription.segmentation` defaults to `smart`.
@@ -81,7 +81,7 @@ removed merely because a symbol or test uses the word `legacy` or `fallback`:
 - JSON tool-call fallback for model providers without native tool support;
 - translator fallback when no separate reviewer is configured;
 - deterministic provider-response aliases that repair common structured output;
-- FFmpeg, whisper.cpp, and source-build fallbacks that support the pinned runtime.
+- FFmpeg, Qwen3-ASR, and source-build fallbacks that support the pinned runtime.
 
 ## Removal policy during 0.x
 

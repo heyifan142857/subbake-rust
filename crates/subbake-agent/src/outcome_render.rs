@@ -104,39 +104,6 @@ pub(crate) fn render_tool_outcome(outcome: &AgentToolOutcome) -> String {
             }
             text
         }
-        AgentToolOutcome::Whisper(facts) => {
-            let mut lines = vec![format!(
-                "Whisper {} {}.",
-                facts.action,
-                status_label(facts.status)
-            )];
-            if let Some(path) = &facts.binary_path {
-                lines.push(format!(
-                    "Binary: {} ({})",
-                    path.display(),
-                    existence_label(facts.binary_exists)
-                ));
-            }
-            if let Some(path) = &facts.models_dir {
-                lines.push(format!(
-                    "Models directory: {} ({})",
-                    path.display(),
-                    existence_label(facts.models_dir_exists)
-                ));
-            }
-            if !facts.models.is_empty() {
-                lines.push(format!(
-                    "Models: {}",
-                    facts
-                        .models
-                        .iter()
-                        .map(|model| format!("{} ({})", model.name, model.path.display()))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ));
-            }
-            lines.join("\n")
-        }
         AgentToolOutcome::File(facts) => {
             let paths = facts
                 .paths
@@ -211,13 +178,5 @@ fn status_label(status: ToolExecutionStatus) -> &'static str {
         ToolExecutionStatus::Unchanged => "unchanged",
         ToolExecutionStatus::Observed => "observed",
         ToolExecutionStatus::Completed => "completed",
-    }
-}
-
-fn existence_label(value: Option<bool>) -> &'static str {
-    match value {
-        Some(true) => "found",
-        Some(false) => "missing",
-        None => "not inspected",
     }
 }

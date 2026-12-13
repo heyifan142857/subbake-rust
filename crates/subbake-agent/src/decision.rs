@@ -1248,7 +1248,7 @@ impl AgentEngine {
             .as_deref()
             .unwrap_or("auto-select-installed");
         Ok(format!(
-            "translation: source={}, target={}, provider={}, model={}, format={}, bilingual={}, bilingual_order={}, preserve_names={}, preserve_source_container={}, dry_run={}\ntranscription: provider=whisper_cpp, model={}, language=Auto, format=srt",
+            "translation: source={}, target={}, provider={}, model={}, format={}, bilingual={}, bilingual_order={}, preserve_names={}, preserve_source_container={}, dry_run={}\ntranscription: provider=qwen3_asr, model={}, language=Auto, format=srt",
             source_language,
             target_language,
             settings.backend.id,
@@ -1691,10 +1691,7 @@ fn fallback_commentary(input: &str, calls: &[ModelToolCall]) -> String {
 }
 
 fn requires_source_substitution_approval(tool_name: &str) -> bool {
-    matches!(
-        tool_name,
-        "manage_whisper" | "transcribe_audio" | "run_command"
-    )
+    matches!(tool_name, "transcribe_audio" | "run_command")
 }
 
 fn media_call_requiring_inspection(call: &ModelToolCall) -> Option<&str> {
@@ -2029,7 +2026,7 @@ mod tests {
             let root = temporary.path().to_path_buf();
             std::fs::write(
                 root.join("subbake.toml"),
-                "version = 3\n[profiles.next.backend]\nid = \"mock\"\nmodel = \"mock-zh\"\n",
+                "version = 4\n[profiles.next.backend]\nid = \"mock\"\nmodel = \"mock-zh\"\n",
             )
             .expect("config");
             let mut engine = active_engine(root);
@@ -2084,7 +2081,7 @@ mod tests {
         let root = temporary.path().to_path_buf();
         std::fs::write(
             root.join("subbake.toml"),
-            "version = 3\n[profiles.next.backend]\nid = \"mock\"\nmodel = \"mock-zh\"\n",
+            "version = 4\n[profiles.next.backend]\nid = \"mock\"\nmodel = \"mock-zh\"\n",
         )
         .expect("config");
         let mut engine = active_engine(root);
@@ -2247,30 +2244,6 @@ mod tests {
     }
 
     #[test]
-    fn whisper_status_is_an_intermediate_observation_not_a_pending_plan() {
-        let root = temp_root("whisper-status-continuation");
-        std::fs::create_dir_all(&root).expect("root");
-        let mut engine = active_engine(root.clone());
-        let mut backend = JsonSequenceBackend {
-            decisions: VecDeque::from([
-                json!({"action":"tool_call","tool_name":"manage_whisper","arguments":{"action":"status"}}),
-                json!({"action":"tool_call","tool_name":"list_files","arguments":{"path":"."}}),
-                json!({"action":"respond","text":"Whisper checked; continued the task."}),
-            ]),
-            prompts: Vec::new(),
-        };
-
-        let response = engine
-            .run_line("check Whisper, then inspect the directory", &mut backend)
-            .expect("run");
-
-        assert_eq!(response, "Whisper checked; continued the task.");
-        assert!(!engine.has_pending_plan());
-        assert_eq!(backend.prompts.len(), 3);
-        let _ = std::fs::remove_dir_all(root);
-    }
-
-    #[test]
     fn container_execution_is_blocked_until_the_agent_inspects_subtitle_streams() {
         let root = temp_root("container-inspection-gate");
         std::fs::create_dir_all(&root).expect("root");
@@ -2313,7 +2286,6 @@ mod tests {
     #[test]
     fn pgs_source_blocks_every_audio_substitution_tool_before_approval() {
         for (label, tool_name, arguments) in [
-            ("whisper", "manage_whisper", json!({"action":"status"})),
             (
                 "transcribe",
                 "transcribe_audio",
