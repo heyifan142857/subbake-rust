@@ -6,6 +6,11 @@ loaded Qwen3-ASR-0.6B and Qwen3-ForcedAligner-0.6B offline. A short English
 espeak-ng waveform yielded 10 timed words ending at 3.36 s. It transcribed
 SubBake as Submake. This checks inference and timestamp delivery only.
 
+Qwen3-ASR-1.7B uses BF16 on CPU to reduce memory consumption. With the
+0.6B aligner, the same English sample took 13.74 s through the CLI and
+ended at 3.36 s with no timing fallback. It returned “SubMake” for “SubBake”.
+A separate Python probe peaked at 6,380,056 KiB RSS. CUDA was unavailable.
+
 ## Translation gate
 
 Run `python3 scripts/models/benchmark_mt.py /path/to/llama-server /path/to/model.gguf results.jsonl`

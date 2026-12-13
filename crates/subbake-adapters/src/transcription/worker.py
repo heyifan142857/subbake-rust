@@ -103,7 +103,9 @@ def run():
                     device = "cuda" if torch.cuda.is_available() else "cpu"
                 if device == "cuda" and not torch.cuda.is_available():
                     raise ValueError("CUDA unavailable")
-                kwargs = dict(dtype=torch.float32 if device == "cpu" else torch.float16, device_map=device)
+                # Keep the larger CPU model and aligner within laptop memory budgets.
+                cpu_dtype = torch.bfloat16 if req["model"].endswith("Qwen3-ASR-1.7B") else torch.float32
+                kwargs = dict(dtype=cpu_dtype if device == "cpu" else torch.float16, device_map=device)
                 align = req.get("aligner")
                 model = Qwen3ASRModel.from_pretrained(req["model"], **kwargs, max_new_tokens=2048,
                     forced_aligner=align, forced_aligner_kwargs=kwargs if align else None)
