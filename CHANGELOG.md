@@ -8,6 +8,9 @@ breaking changes when they are called out in advance.
 
 ### Changed
 
+- Support Linux only and publish a single GNU x64 CLI archive.
+- Share application use cases with the GPUI Studio preview for Wayland and X11.
+
 - Upgrade agent sessions to version 3 with mandatory undo fingerprints and
   explicit plan execution state. Drop version 1/2 session and legacy undo readers
   without migration; old sessions are hidden from discovery and cannot resume.
@@ -93,7 +96,7 @@ breaking changes when they are called out in advance.
 - Local whisper.cpp installation, model management, and transcription.
 - Economy, Turbo, and Cinema translation policies.
 - Translation memory, glossary, resumable runtime state, quality checks, and safe editing.
-- GNU and musl Linux x64 release archives with SHA-256 checksums and build provenance.
+- A Linux x64 GNU release archive with a SHA-256 checksum and build provenance.
 
 ### Changed
 

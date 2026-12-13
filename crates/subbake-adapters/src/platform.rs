@@ -6,8 +6,6 @@ use crate::error::{AdapterError, AdapterResult};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OperatingSystem {
     Linux,
-    MacOs,
-    Windows,
     Other,
 }
 
@@ -34,8 +32,6 @@ impl CapabilitySet {
     pub fn from_target(os: &str, architecture: &str) -> Self {
         let operating_system = match os {
             "linux" => OperatingSystem::Linux,
-            "macos" => OperatingSystem::MacOs,
-            "windows" => OperatingSystem::Windows,
             _ => OperatingSystem::Other,
         };
         let architecture = match architecture {
@@ -67,7 +63,7 @@ impl CapabilitySet {
             (
                 OperatingSystem::Linux,
                 Architecture::X86_64 | Architecture::Aarch64
-            ) | (OperatingSystem::Windows, Architecture::X86_64)
+            )
         )
     }
 }
@@ -81,9 +77,7 @@ pub struct PlatformPaths;
 ///
 /// `logical` is an absolute, lexically-normalized spelling suitable for
 /// presentation and stable application state. `resolved` is the operating
-/// system identity used only for containment and filesystem operations. The
-/// latter may contain platform-specific spellings such as `/private/var` or a
-/// Windows verbatim prefix and must not leak into user-facing paths.
+/// system identity used only for containment and filesystem operations.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PathIdentity {
     logical: PathBuf,
@@ -129,9 +123,7 @@ impl PathIdentity {
 
 impl PlatformPaths {
     pub fn home_dir() -> Option<PathBuf> {
-        home_dir_with(CapabilitySet::current().operating_system(), |key| {
-            std::env::var_os(key)
-        })
+        home_dir_with(|key| std::env::var_os(key))
     }
 
     pub fn canonical_home_dir() -> Option<PathBuf> {
@@ -140,9 +132,7 @@ impl PlatformPaths {
     }
 
     pub fn config_dir() -> Option<PathBuf> {
-        config_dir_with(CapabilitySet::current().operating_system(), |key| {
-            std::env::var_os(key)
-        })
+        config_dir_with(|key| std::env::var_os(key))
     }
 
     /// Identify an existing path. Callers can compare `resolved` identities
@@ -274,36 +264,15 @@ fn normalize_absolute(path: PathBuf) -> PathBuf {
     normalized
 }
 
-fn home_dir_with(
-    operating_system: OperatingSystem,
-    lookup: impl Fn(&str) -> Option<OsString>,
-) -> Option<PathBuf> {
-    if operating_system == OperatingSystem::Windows {
-        if let Some(profile) = lookup("USERPROFILE") {
-            return Some(PathBuf::from(profile));
-        }
-        let drive = lookup("HOMEDRIVE")?;
-        let path = lookup("HOMEPATH")?;
-        let mut home = PathBuf::from(drive);
-        home.push(path);
-        return Some(home);
-    }
+fn home_dir_with(lookup: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
     lookup("HOME").map(PathBuf::from)
 }
 
-fn config_dir_with(
-    operating_system: OperatingSystem,
-    lookup: impl Fn(&str) -> Option<OsString> + Copy,
-) -> Option<PathBuf> {
-    if operating_system == OperatingSystem::Windows
-        && let Some(path) = lookup("APPDATA")
-    {
-        return Some(PathBuf::from(path));
-    }
+fn config_dir_with(lookup: impl Fn(&str) -> Option<OsString> + Copy) -> Option<PathBuf> {
     if let Some(path) = lookup("XDG_CONFIG_HOME") {
         return Some(PathBuf::from(path));
     }
-    home_dir_with(operating_system, lookup).map(|home| home.join(".config"))
+    home_dir_with(lookup).map(|home| home.join(".config"))
 }
 
 #[cfg(test)]
@@ -318,35 +287,24 @@ mod tests {
     }
 
     #[test]
-    fn windows_paths_use_native_environment_fallbacks() {
-        let values = [
-            ("HOME", "/home/msys-user"),
-            ("XDG_CONFIG_HOME", "/home/msys-user/.config"),
-            ("USERPROFILE", r"C:\Users\Alice"),
-            ("APPDATA", r"C:\Config"),
-        ];
-
+    fn config_path_uses_xdg_then_home() {
+        let values = [("HOME", "/home/user"), ("XDG_CONFIG_HOME", "/config")];
         assert_eq!(
-            home_dir_with(OperatingSystem::Windows, |key| lookup(&values, key)),
-            Some(PathBuf::from(r"C:\Users\Alice"))
+            config_dir_with(|key| lookup(&values, key)),
+            Some(PathBuf::from("/config"))
         );
         assert_eq!(
-            config_dir_with(OperatingSystem::Windows, |key| lookup(&values, key)),
-            Some(PathBuf::from(r"C:\Config"))
+            config_dir_with(|key| lookup(&values[..1], key)),
+            Some(PathBuf::from("/home/user/.config"))
         );
     }
 
     #[test]
     fn capabilities_are_derived_from_one_target_identity() {
         let linux = CapabilitySet::from_target("linux", "aarch64");
-        let mac = CapabilitySet::from_target("macos", "aarch64");
-        let windows = CapabilitySet::from_target("windows", "x86_64");
 
         assert!(linux.supports_command_sandbox());
         assert!(linux.has_prebuilt_whisper());
-        assert!(!mac.supports_command_sandbox());
-        assert!(!mac.has_prebuilt_whisper());
-        assert!(windows.has_prebuilt_whisper());
     }
 
     #[cfg(unix)]
@@ -501,31 +459,6 @@ mod tests {
                 .expect("read temporary parent after panic")
                 .next()
                 .is_none()
-        );
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn windows_identity_does_not_leak_verbatim_spelling_to_logical_path() {
-        let temporary = tempfile::Builder::new()
-            .prefix("subbake-windows-path-")
-            .tempdir()
-            .expect("create temporary directory");
-        let identity = PlatformPaths::identify_existing(temporary.path())
-            .expect("identify Windows temporary directory");
-
-        assert!(!identity.logical().to_string_lossy().starts_with(r"\\?\"));
-        assert!(identity.resolved().is_absolute());
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn windows_home_drive_and_path_form_an_absolute_native_path() {
-        let values = [("HOMEDRIVE", "C:"), ("HOMEPATH", r"\Users\Alice")];
-
-        assert_eq!(
-            home_dir_with(OperatingSystem::Windows, |key| lookup(&values, key)),
-            Some(PathBuf::from(r"C:\Users\Alice"))
         );
     }
 }

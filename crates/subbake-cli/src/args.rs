@@ -940,7 +940,7 @@ pub fn parse_whisper_args(args: &[String]) -> CliResult<WhisperArgs> {
             "--variant" => {
                 let value = required_value(args, &mut index, "--variant")?;
                 parsed.build_variant = WhisperBuildVariant::parse(&value).ok_or_else(|| {
-                    CliError::usage("--variant must be one of: cpu, cuda, metal, vulkan, openblas")
+                    CliError::usage("--variant must be one of: cpu, cuda, vulkan, openblas")
                 })?;
             }
             "--runtime-dir" => {
@@ -2023,11 +2023,7 @@ mod tests {
             .expect("parse whisper");
         let _ = std::fs::remove_file(path);
 
-        let binary = PathBuf::from("runtime-data/whisper/bin").join(if cfg!(windows) {
-            "whisper-cli.exe"
-        } else {
-            "whisper-cli"
-        });
+        let binary = PathBuf::from("runtime-data/whisper/bin").join("whisper-cli");
         let models = PathBuf::from("runtime-data/whisper/models");
         assert_eq!(
             transcribe.settings.whisper_binary_path,

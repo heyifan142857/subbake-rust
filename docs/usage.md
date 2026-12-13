@@ -21,16 +21,14 @@ speech-to-text only, or `pipeline` for transcription followed by translation.
 
 ## Installation
 
-### Precompiled Linux x64 archives
+### Precompiled Linux x64 archive
 
-Preview releases provide two Linux x64 archives. The musl archive has no glibc
-runtime dependency. The GNU archive requires glibc 2.35 or newer. Set
-`release_target` to the archive appropriate for the host, download it together
-with the checksum file, and then install the binary:
+The GNU archive requires glibc 2.35 or newer. Download the archive and
+checksum file, then verify the package before installation.
 
 ```bash
 release_version="0.2.0-alpha.1"
-release_target="x86_64-unknown-linux-musl" # or x86_64-unknown-linux-gnu
+release_target="x86_64-unknown-linux-gnu"
 archive="subbake-v${release_version}-${release_target}.tar.gz"
 curl -LO "https://github.com/heyifan142857/subbake-rust/releases/download/v${release_version}/${archive}"
 curl -LO "https://github.com/heyifan142857/subbake-rust/releases/download/v${release_version}/SHA256SUMS"
@@ -39,13 +37,12 @@ tar -xzf "$archive"
 install -Dm755 "subbake-v${release_version}-${release_target}/sbake" "$HOME/.local/bin/sbake"
 ```
 
-Neither archive bundles FFmpeg, bubblewrap, Tesseract, whisper.cpp, or Whisper
-models. The musl build removes the glibc runtime dependency from `sbake`; it
-does not make these external programs part of the binary.
+The archive does not include FFmpeg, bubblewrap, Tesseract, whisper.cpp or
+Whisper models.
 
 ### Install from source
 
-Install Rust 1.88 or newer. Official CI and release builds pin Rust 1.97.0.
+Install Rust 1.88 or newer. Official CI and release builds pin Rust 1.100.0.
 FFmpeg and ffprobe are required for media inspection, transcription preparation,
 and embedded subtitle operations.
 
@@ -83,9 +80,6 @@ sudo pacman -S ffmpeg
 
 # Fedora (official repository build)
 sudo dnf install ffmpeg-free
-
-# macOS with Homebrew
-brew install ffmpeg
 ```
 
 Fedora's official `ffmpeg-free` package provides both commands but intentionally
@@ -93,8 +87,7 @@ supports fewer codecs than some third-party FFmpeg builds. If SubBake reports a
 missing decoder after installation, use an FFmpeg build permitted by your
 system's repository and codec policies.
 
-On Windows, install an FFmpeg distribution and add its `bin` directory to
-`PATH`. Verify that both commands are visible before processing media:
+Verify that both commands are visible before processing media:
 
 ```bash
 ffmpeg -version
@@ -125,13 +118,8 @@ sudo pacman -S tesseract tesseract-data-eng tesseract-data-chi_sim
 
 # Fedora
 sudo dnf install tesseract tesseract-langpack-eng tesseract-langpack-chi_sim
-
-# macOS with Homebrew; tesseract-lang supplies additional languages
-brew install tesseract tesseract-lang
 ```
 
-On Windows, install a Tesseract 5 distribution, add `tesseract.exe` to `PATH`,
-and install the required `.traineddata` files in its `tessdata` directory.
 Verify both the executable and languages before starting a long translation:
 
 ```bash
@@ -143,21 +131,11 @@ Common Tesseract language identifiers include `eng`, `chi_sim`, `chi_tra`,
 `jpn`, and `kor`. If the language list does not contain the identifier needed
 by the selected subtitle stream, install that language package and retry. See
 the [official Tesseract installation guide](https://tesseract-ocr.github.io/tessdoc/Installation.html)
-for other operating systems and language packages.
+for more language packages.
 
 ### Platform support
 
-SubBake is developed and maintained primarily on Linux. Windows and macOS are
-tested on real GitHub-hosted runners, but remain experimental support targets.
-
-| Platform | Status | Tested behavior and limitations |
-| --- | --- | --- |
-| Linux x64 | Primary | Full CLI, TUI, transcription, and the bubblewrap-backed agent `run_command` tool |
-| Windows x64 | Experimental | Translation, transcription, managed prebuilt whisper.cpp, and TUI; no agent command sandbox |
-| macOS arm64 and Intel | Experimental | Translation, transcription, source-built whisper.cpp, and TUI; no agent command sandbox |
-
-Windows ARM, every GPU/CUDA/Metal combination, every terminal emulator, and
-arbitrary system FFmpeg codec builds are outside the current compatibility
+SubBake supports Linux only. Arbitrary FFmpeg codec builds are outside the current compatibility
 guarantee. Platform bug reports should include the OS version, CPU architecture,
 terminal, FFmpeg and whisper.cpp versions, and the smallest reproducing command.
 
@@ -175,9 +153,8 @@ SubBake resolves configuration in this order:
 Use `--config <PATH>` to select a file directly. Without that flag, SubBake
 checks the user configuration location and then the current directory:
 
-- `%APPDATA%\subbake\config.toml` on Windows;
-- `$XDG_CONFIG_HOME/subbake/config.toml` on non-Windows systems when set;
-- otherwise `$HOME/.config/subbake/config.toml` on non-Windows systems;
+- `$XDG_CONFIG_HOME/subbake/config.toml` when set;
+- otherwise `$HOME/.config/subbake/config.toml`;
 - `./subbake.toml`;
 - `./.subbake.toml`.
 
@@ -587,7 +564,7 @@ sbake whisper model base
 sbake whisper update
 ```
 
-Supported build variants are `cpu`, `cuda`, `metal`, `vulkan`, and `openblas`.
+Supported build variants are `cpu`, `cuda`, `vulkan`, and `openblas`.
 Use `--bin`, `--models-dir`, and `--runtime-dir` to override managed locations.
 
 Remove the managed installation with `uninstall`; use `--keep-models` when

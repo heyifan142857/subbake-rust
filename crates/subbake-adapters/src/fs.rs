@@ -196,15 +196,12 @@ struct AtomicWriteLock {
 
 impl AtomicWriteLock {
     fn acquire(target: &Path) -> AdapterResult<Self> {
-        const MAX_TRANSIENT_WINDOWS_PERMISSION_RETRIES: u8 = 50;
-
         let file_name = target
             .file_name()
             .and_then(|value| value.to_str())
             .unwrap_or("file");
         let path = target.with_file_name(format!(".{file_name}.subbake-write-lock"));
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        let mut transient_windows_permission_retries = 0_u8;
         loop {
             match fs::OpenOptions::new()
                 .write(true)
@@ -241,19 +238,6 @@ impl AtomicWriteLock {
                             "another process is writing the same file",
                         ),
                     ));
-                }
-                Err(source)
-                    if cfg!(windows)
-                        && source.kind() == std::io::ErrorKind::PermissionDenied
-                        && transient_windows_permission_retries
-                            < MAX_TRANSIENT_WINDOWS_PERMISSION_RETRIES =>
-                {
-                    // NTFS can briefly report access denied while another
-                    // writer removes the lock file. Retry that bounded race,
-                    // but preserve persistent permission errors below.
-                    transient_windows_permission_retries += 1;
-                    std::thread::sleep(Duration::from_millis(10));
-                    continue;
                 }
                 Err(source) => {
                     return Err(AdapterError::external_io(
@@ -300,7 +284,6 @@ fn reject_directory_target(path: &Path) -> AdapterResult<()> {
     }
 }
 
-#[cfg(not(windows))]
 fn publish_staged_file(temporary: &Path, output_path: &Path) -> AdapterResult<()> {
     fs::rename(temporary, output_path).map_err(|source| {
         let _ = fs::remove_file(temporary);
@@ -312,53 +295,6 @@ fn publish_staged_file(temporary: &Path, output_path: &Path) -> AdapterResult<()
     })
 }
 
-#[cfg(windows)]
-fn publish_staged_file(temporary: &Path, output_path: &Path) -> AdapterResult<()> {
-    if let Err(error) = reject_directory_target(output_path) {
-        let _ = fs::remove_file(temporary);
-        return Err(error);
-    }
-    if !output_path.exists() {
-        return fs::rename(temporary, output_path).map_err(|source| {
-            let _ = fs::remove_file(temporary);
-            AdapterError::external_io(
-                "publish staged file",
-                Some(output_path.to_path_buf()),
-                source,
-            )
-        });
-    }
-    let prior_nonce = TEMP_NONCE.fetch_add(1, Ordering::Relaxed);
-    let prior = output_path.with_file_name(format!(
-        ".{}.subbake-prior-{}-{prior_nonce}",
-        output_path
-            .file_name()
-            .and_then(|value| value.to_str())
-            .unwrap_or("subtitle"),
-        std::process::id()
-    ));
-    fs::rename(output_path, &prior).map_err(|source| {
-        let _ = fs::remove_file(temporary);
-        AdapterError::external_io(
-            "stage previous file",
-            Some(output_path.to_path_buf()),
-            source,
-        )
-    })?;
-    if let Err(source) = fs::rename(temporary, output_path) {
-        let _ = fs::rename(&prior, output_path);
-        let _ = fs::remove_file(temporary);
-        return Err(AdapterError::external_io(
-            "publish staged file",
-            Some(output_path.to_path_buf()),
-            source,
-        ));
-    }
-    let _ = fs::remove_file(prior);
-    Ok(())
-}
-
-#[cfg(unix)]
 fn sync_parent_directory(parent: &Path) -> AdapterResult<()> {
     fs::File::open(parent)
         .and_then(|directory| directory.sync_all())
@@ -369,11 +305,6 @@ fn sync_parent_directory(parent: &Path) -> AdapterResult<()> {
                 source,
             )
         })
-}
-
-#[cfg(not(unix))]
-fn sync_parent_directory(_parent: &Path) -> AdapterResult<()> {
-    Ok(())
 }
 
 pub fn default_output_path(

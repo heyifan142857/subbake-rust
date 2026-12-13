@@ -379,7 +379,7 @@ pub(crate) fn execute_adapter_tool_with_services(
             let build_variant = optional_argument(args, "variant")
                 .map(|value| {
                     WhisperBuildVariant::parse(value).ok_or_else(|| AgentError::InvalidInput {
-                        message: "whisper variant must be cpu, cuda, metal, vulkan, or openblas"
+                        message: "whisper variant must be cpu, cuda, vulkan, or openblas"
                             .to_owned(),
                     })
                 })

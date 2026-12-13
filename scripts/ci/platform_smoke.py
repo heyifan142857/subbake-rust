@@ -37,27 +37,13 @@ def run(*arguments: os.PathLike[str] | str) -> subprocess.CompletedProcess[str]:
 
 
 def generate_speech(destination: Path) -> None:
-    if sys.platform == "win32":
-        script = (
-            "Add-Type -AssemblyName System.Speech; "
-            "$voice = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
-            f"$voice.SetOutputToWaveFile('{destination}'); "
-            "$voice.Speak('Hello from SubBake cross platform testing.'); "
-            "$voice.Dispose()"
-        )
-        run("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
-    elif sys.platform == "darwin":
-        run("say", "-o", destination, "Hello from SubBake cross platform testing.")
-    elif sys.platform.startswith("linux"):
-        if shutil.which("espeak-ng") is None:
-            raise RuntimeError("espeak-ng is not available on PATH")
-        run("espeak-ng", "-w", destination, "Hello from SubBake cross platform testing.")
-    else:
-        raise RuntimeError(f"unsupported smoke-test platform: {sys.platform}")
+    if shutil.which("espeak-ng") is None:
+        raise RuntimeError("espeak-ng is not available on PATH")
+    run("espeak-ng", "-w", destination, "Hello from SubBake Linux testing.")
 
 
 def main() -> None:
-    binary = ROOT / "target" / "debug" / ("sbake.exe" if sys.platform == "win32" else "sbake")
+    binary = ROOT / "target" / "debug" / "sbake"
     if not binary.is_file():
         raise RuntimeError(f"SubBake binary is missing: {binary}")
     if shutil.which("ffmpeg") is None:
@@ -66,9 +52,7 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="subbake-platform-smoke-") as temporary:
         work = Path(temporary)
         runtime = work / "runtime"
-        source_audio = work / (
-            "speech.aiff" if sys.platform == "darwin" else "speech.wav"
-        )
+        source_audio = work / "speech.wav"
         compressed_audio = work / "speech.mp3"
         output = work / "speech.srt"
 
@@ -103,9 +87,7 @@ def main() -> None:
             raise RuntimeError("transcription produced an SRT cue without text")
 
         run(binary, "whisper", "uninstall", "--runtime-dir", runtime)
-        managed_binary = runtime / "whisper" / "bin" / (
-            "whisper-cli.exe" if sys.platform == "win32" else "whisper-cli"
-        )
+        managed_binary = runtime / "whisper" / "bin" / "whisper-cli"
         if managed_binary.exists():
             raise RuntimeError("managed whisper binary survived uninstall")
 

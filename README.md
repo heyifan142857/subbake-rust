@@ -17,12 +17,12 @@ SubBake 是一个使用 Rust 编写的字幕翻译与音视频转写工具，提
 
 ### Linux x64 预编译包
 
-[Releases](https://github.com/heyifan142857/subbake-rust/releases) 提供两种 Linux x64 预编译包：musl 包不依赖 glibc，GNU 包适用于 glibc 2.35 或更新版本。选择其中一种，并下载对应压缩包和 `SHA256SUMS`。以下以 musl 包为例：
+[Releases](https://github.com/heyifan142857/subbake-rust/releases) 提供 Linux x64 GNU 预编译包，要求 glibc 2.35 或更新版本。下载压缩包和 `SHA256SUMS` 后执行以下命令。
 
 ```bash
 sha256sum --check --ignore-missing SHA256SUMS
-tar -xzf subbake-*-x86_64-unknown-linux-musl.tar.gz
-install -Dm755 subbake-*-x86_64-unknown-linux-musl/sbake "$HOME/.local/bin/sbake"
+tar -xzf subbake-*-x86_64-unknown-linux-gnu.tar.gz
+install -Dm755 subbake-*-x86_64-unknown-linux-gnu/sbake "$HOME/.local/bin/sbake"
 sbake --version
 ```
 
@@ -126,13 +126,7 @@ sbake provider check --profile default
 
 ## 平台
 
-| 平台 | 状态 |
-| --- | --- |
-| Linux x64 | 主要支持平台，提供 GNU 和 musl 预编译包及完整功能 |
-| Windows x64 | 实验性支持，不提供终端代理的命令沙箱 |
-| macOS arm64 / Intel | 实验性支持，不提供终端代理的命令沙箱 |
-
-目前不提供 Windows 或 macOS 预编译包。更具体的平台边界见[兼容性说明](docs/compatibility.md)。
+SubBake 仅支持 Linux。Linux x64 提供 GNU CLI 预编译包。桌面端支持 Wayland 和 X11。详见[兼容性说明](docs/compatibility.md)。
 
 ## 文档
 

@@ -499,7 +499,7 @@ Options:
       --bin <PATH>         Override the whisper binary path
       --models-dir <DIR>   Override the models directory
       --runtime-dir <DIR>  Runtime storage root
-      --variant <VARIANT>  cpu, cuda, metal, vulkan, or openblas
+      --variant <VARIANT>  cpu, cuda, vulkan, or openblas
       --config <PATH>      Configuration file
       --profile <NAME>     Named profile
       --keep-models        Keep models when uninstalling

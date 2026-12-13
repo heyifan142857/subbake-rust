@@ -178,7 +178,7 @@ pub(crate) fn bilingual_text(source: &str, target: &str, order: BilingualOrder) 
 
 /// Normalizes text-file line endings at the format boundary.
 ///
-/// Parsers accept Unix, Windows, and legacy carriage-return separators, while
+/// Parsers accept LF, CRLF, and CR separators, while
 /// renderers emit the workspace's canonical `\n` representation.
 pub(crate) fn normalize_line_endings(text: &str) -> Cow<'_, str> {
     if text.contains('\r') {

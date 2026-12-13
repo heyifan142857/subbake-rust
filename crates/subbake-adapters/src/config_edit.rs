@@ -212,15 +212,9 @@ fn atomic_replace(path: &Path, content: &str) -> AdapterResult<()> {
     write_file_atomically_with_permissions(path, content.as_bytes(), private_permissions())
 }
 
-#[cfg(unix)]
 fn private_permissions() -> Option<fs::Permissions> {
     use std::os::unix::fs::PermissionsExt;
     Some(fs::Permissions::from_mode(0o600))
-}
-
-#[cfg(not(unix))]
-fn private_permissions() -> Option<fs::Permissions> {
-    None
 }
 
 #[cfg(test)]

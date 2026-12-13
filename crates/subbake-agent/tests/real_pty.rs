@@ -1,4 +1,4 @@
-#![cfg(any(unix, windows))]
+#![cfg(target_os = "linux")]
 
 use std::fs::OpenOptions;
 use std::io::{Read, Write};
@@ -16,7 +16,6 @@ use subbake_agent::{
 
 const CHILD_ENV: &str = "SUBBAKE_REAL_PTY_CHILD";
 const ACTION_LOG_ENV: &str = "SUBBAKE_REAL_PTY_ACTION_LOG";
-#[cfg(unix)]
 const TEST_BIN_ENV: &str = "SUBBAKE_REAL_PTY_TEST_BIN";
 // Hosted runners can take several seconds to drain a full-screen Ratatui
 // redraw. These are failure ceilings; successful local runs remain fast.
@@ -27,7 +26,6 @@ const KEYBOARD_RESPONSE: &[u8] = b"\x1b[?1u\x1b[?1;2c";
 const DSR_QUERY: &[u8] = b"\x1b[6n";
 const DSR_RESPONSE: &[u8] = b"\x1b[1;1R";
 const CURSOR_SHOW: &[u8] = b"\x1b[?25h";
-#[cfg(unix)]
 const ALT_SCREEN_LEAVE: &[u8] = b"\x1b[?1049l";
 const ENHANCED_ENTER_KEY: &[u8] = b"\x1b[13u";
 const ENHANCED_ESCAPE_KEY: &[u8] = b"\x1b[27u";
@@ -63,7 +61,6 @@ fn real_pty_restores_terminal_and_exercises_interactions() {
             pixel_height: 0,
         })
         .expect("open PTY");
-    #[cfg(unix)]
     let mut command = {
         let mut command = CommandBuilder::new("/bin/sh");
         command.arg("-c");
@@ -80,20 +77,8 @@ exit "$status"
         );
         command
     };
-    #[cfg(windows)]
-    let mut command = {
-        let mut command = CommandBuilder::new(&test_binary);
-        command.args([
-            "--exact",
-            "pty_child_driver",
-            "--nocapture",
-            "--test-threads=1",
-        ]);
-        command
-    };
     command.env(CHILD_ENV, "1");
     command.env(ACTION_LOG_ENV, &action_log);
-    #[cfg(unix)]
     command.env(TEST_BIN_ENV, &test_binary);
 
     let mut child = pair
@@ -219,7 +204,6 @@ exit "$status"
         CURSOR_SHOW,
         STEP_TIMEOUT,
     );
-    #[cfg(unix)]
     {
         let stateful_checkpoint = transcript_len(&transcript);
         let resize_bytes = transcript_bytes(&transcript);
@@ -353,18 +337,10 @@ exit "$status"
     );
     let config_close_checkpoint = transcript_len(&transcript);
     send(&writer, escape_key);
-    #[cfg(unix)]
     wait_for_output_after(
         &transcript,
         config_close_checkpoint,
         ALT_SCREEN_LEAVE,
-        STEP_TIMEOUT,
-    );
-    #[cfg(windows)]
-    wait_for_output_after(
-        &transcript,
-        config_close_checkpoint,
-        b"/pty-test",
         STEP_TIMEOUT,
     );
 
@@ -436,7 +412,6 @@ exit "$status"
     reader_thread.join().expect("join PTY reader");
 
     let output = transcript_bytes(&transcript);
-    #[cfg(unix)]
     {
         let before = marker_value(&output, "PTY_STTY_BEFORE:").expect("stty before marker");
         let after = marker_value(&output, "PTY_STTY_AFTER:").expect("stty after marker");
@@ -447,12 +422,6 @@ exit "$status"
         );
     }
 
-    // Unix crossterm uses ANSI alternate-screen commands, while Windows
-    // crossterm switches ConPTY screen buffers through WinAPI. Only assert on
-    // transport bytes where those bytes are the platform contract; the
-    // cross-platform interaction assertions above prove the overlay opened,
-    // closed, and returned control to the main TUI.
-    #[cfg(unix)]
     {
         let alternate_screen_enters = count_subslice(&output, b"\x1b[?1049h");
         assert!(
@@ -900,7 +869,6 @@ fn escape_bytes(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).escape_debug().to_string()
 }
 
-#[cfg(unix)]
 fn marker_value(bytes: &[u8], marker: &str) -> Option<String> {
     String::from_utf8_lossy(bytes).lines().find_map(|line| {
         line.strip_prefix(marker)

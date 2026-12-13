@@ -35,7 +35,6 @@ pub enum WhisperBuildVariant {
     #[default]
     Cpu,
     Cuda,
-    Metal,
     Vulkan,
     OpenBlas,
 }
@@ -45,7 +44,6 @@ impl WhisperBuildVariant {
         match value.trim().to_ascii_lowercase().as_str() {
             "cpu" => Some(Self::Cpu),
             "cuda" => Some(Self::Cuda),
-            "metal" => Some(Self::Metal),
             "vulkan" => Some(Self::Vulkan),
             "openblas" | "blas" => Some(Self::OpenBlas),
             _ => None,
@@ -332,15 +330,7 @@ fn install_binary(
 
         // Extract archive.
         emit_install_stage(progress, "EXTRACT");
-        if asset.name.ends_with(".tar.gz") || asset.name.ends_with(".tgz") {
-            extract_tar_gz(&archive_path, &extract_dir, cancellation)?;
-        } else if asset.name.ends_with(".zip") {
-            extract_zip_system(&archive_path, &extract_dir, cancellation)?;
-        } else {
-            let direct_path = extract_dir.join(platform.executable_names[0]);
-            std::fs::copy(&archive_path, &direct_path)
-                .map_err(|e| io::Error::other(format!("copy direct binary: {e}")))?;
-        }
+        extract_tar_gz(&archive_path, &extract_dir, cancellation)?;
 
         // Assemble and validate a complete installation before touching the
         // currently installed files.
@@ -643,46 +633,6 @@ fn extract_tar_gz(
     Ok(())
 }
 
-fn extract_zip_system(
-    archive: &Path,
-    target: &Path,
-    cancellation: &CancellationGuard,
-) -> AdapterResult<()> {
-    std::fs::create_dir_all(target)
-        .map_err(|e| io::Error::other(format!("create extract target: {e}")))?;
-    #[cfg(windows)]
-    let mut command = {
-        let mut command = Command::new("tar");
-        command.args([
-            "-xf",
-            &archive.to_string_lossy(),
-            "-C",
-            &target.to_string_lossy(),
-        ]);
-        command
-    };
-    #[cfg(not(windows))]
-    let mut command = {
-        let mut command = Command::new("unzip");
-        command.args([
-            "-o",
-            &archive.to_string_lossy(),
-            "-d",
-            &target.to_string_lossy(),
-        ]);
-        command
-    };
-    let output = ProcessSupervisor::run(&mut command, cancellation, "extract whisper.cpp zip")?;
-    if !output.status.success() {
-        return Err(AdapterError::ChildProcess {
-            program: "archive extractor",
-            status: output.status.code(),
-            message: process_diagnostics(&output, "zip extraction failed"),
-        });
-    }
-    Ok(())
-}
-
 fn emit_install_stage(progress: &SharedProgress, stage: &str) {
     progress.emit(ProgressEvent::running(
         TaskKind::Installation,
@@ -742,7 +692,7 @@ fn promote_runtime_libraries(source_dir: &Path, target_dir: &Path) -> io::Result
 
 fn is_runtime_library(name: &str) -> bool {
     let lower = name.to_lowercase();
-    lower.contains(".so") || lower.ends_with(".dylib") || lower.ends_with(".dll")
+    lower.contains(".so")
 }
 
 fn walk_dir(dir: &Path) -> Vec<PathBuf> {
@@ -972,7 +922,6 @@ fn build_from_source(
         // otherwise retains a RUNPATH into its temporary CMake directory.
         "-DBUILD_SHARED_LIBS=OFF",
         "-DGGML_CUDA=OFF",
-        "-DGGML_METAL=OFF",
         "-DGGML_VULKAN=OFF",
         "-DGGML_BLAS=OFF",
     ]);
@@ -987,9 +936,6 @@ fn build_from_source(
                     format!("-DCMAKE_CUDA_HOST_COMPILER={}", toolchain.cxx),
                 ]);
             }
-        }
-        WhisperBuildVariant::Metal => {
-            configure.arg("-DGGML_METAL=ON");
         }
         WhisperBuildVariant::Vulkan => {
             configure.arg("-DGGML_VULKAN=ON");
@@ -1059,7 +1005,7 @@ fn build_from_source(
         if entry
             .file_name()
             .and_then(|n| n.to_str())
-            .is_some_and(|n| n == "whisper-cli" || n == "main" || n == "whisper-cli.exe")
+            .is_some_and(|n| n == "whisper-cli" || n == "main")
         {
             let staged_dir = build_dir.join("staged");
             fs::create_dir_all(&staged_dir)?;
@@ -1598,11 +1544,7 @@ pub fn default_whisper_binary_path_for(runtime_dir: Option<&Path>) -> PathBuf {
 }
 
 const fn default_whisper_binary_name() -> &'static str {
-    if cfg!(windows) {
-        "whisper-cli.exe"
-    } else {
-        "whisper-cli"
-    }
+    "whisper-cli"
 }
 
 fn whisper_binary_path(request: &WhisperRequest) -> PathBuf {
@@ -1673,12 +1615,6 @@ mod tests {
             arch_terms: &["arm64", "aarch64"],
             executable_names: &["whisper-whisper-cli", "whisper-cli", "main"],
         };
-        let windows_x64 = PlatformAssets {
-            release_platform: ReleasePlatform::Windows,
-            arch_terms: &["x64", "x86_64", "amd64"],
-            executable_names: &["whisper-whisper-cli.exe", "whisper-cli.exe", "main.exe"],
-        };
-
         assert_eq!(
             pinned_release_asset(&linux_x64, WhisperBuildVariant::Cpu)
                 .expect("linux x64 CPU asset")
@@ -1691,26 +1627,7 @@ mod tests {
                 .name,
             "whisper-bin-ubuntu-arm64.tar.gz"
         );
-        assert_eq!(
-            pinned_release_asset(&windows_x64, WhisperBuildVariant::Cpu)
-                .expect("windows CPU asset")
-                .name,
-            "whisper-bin-x64.zip"
-        );
-        assert_eq!(
-            pinned_release_asset(&windows_x64, WhisperBuildVariant::OpenBlas)
-                .expect("windows OpenBLAS asset")
-                .name,
-            "whisper-blas-bin-x64.zip"
-        );
-        assert_eq!(
-            pinned_release_asset(&windows_x64, WhisperBuildVariant::Cuda)
-                .expect("windows CUDA asset")
-                .name,
-            "whisper-cublas-12.4.0-bin-x64.zip"
-        );
         assert!(pinned_release_asset(&linux_x64, WhisperBuildVariant::Cuda).is_none());
-        assert!(pinned_release_asset(&windows_x64, WhisperBuildVariant::Metal).is_none());
     }
 
     #[test]
@@ -1760,20 +1677,17 @@ mod tests {
         fs::create_dir_all(&extracted).expect("create extract dir");
         fs::create_dir_all(&destination).expect("create destination dir");
         fs::write(extracted.join("libwhisper.so.1"), b"linux").expect("write linux library");
-        fs::write(extracted.join("whisper.dll"), b"windows").expect("write windows library");
         fs::write(extracted.join("README.txt"), b"ignore").expect("write ignored file");
 
         let installed = promote_runtime_libraries(&root.join("extract"), &destination)
             .expect("promote runtime libraries");
         let linux_library = fs::read(destination.join("libwhisper.so.1")).expect("read library");
-        let windows_library = fs::read(destination.join("whisper.dll")).expect("read library");
         let ignored_exists = destination.join("README.txt").exists();
         let _ = fs::remove_dir_all(&root);
 
         assert_eq!(linux_library, b"linux");
-        assert_eq!(windows_library, b"windows");
         assert!(!ignored_exists);
-        assert_eq!(installed, vec!["libwhisper.so.1", "whisper.dll"]);
+        assert_eq!(installed, vec!["libwhisper.so.1"]);
     }
 
     #[test]

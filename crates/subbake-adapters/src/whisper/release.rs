@@ -5,7 +5,6 @@ use super::{GITHUB_REPO_NAME, GITHUB_REPO_OWNER, WHISPER_VERSION_TAG, WhisperBui
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ReleasePlatform {
     Linux,
-    Windows,
 }
 
 pub(super) struct PlatformAssets {
@@ -37,11 +36,6 @@ pub(super) fn detect_platform() -> Option<PlatformAssets> {
             arch_terms: &["arm64", "aarch64"],
             executable_names: &["whisper-whisper-cli", "whisper-cli", "main"],
         }),
-        (OperatingSystem::Windows, Architecture::X86_64) => Some(PlatformAssets {
-            release_platform: ReleasePlatform::Windows,
-            arch_terms: &["x64", "x86_64", "amd64"],
-            executable_names: &["whisper-whisper-cli.exe", "whisper-cli.exe", "main.exe"],
-        }),
         _ => None,
     }
 }
@@ -59,18 +53,6 @@ pub(super) fn pinned_release_asset(
         (ReleasePlatform::Linux, false, WhisperBuildVariant::Cpu) => (
             "whisper-bin-ubuntu-arm64.tar.gz",
             "e0b66cd551ff6f2a28fabe3c6e89691eea037bb76833493abb9a71ca788994b3",
-        ),
-        (ReleasePlatform::Windows, true, WhisperBuildVariant::Cpu) => (
-            "whisper-bin-x64.zip",
-            "7d8be46ecd31828e1eb7a2ecdd0d6b314feafd82163038ab6092594b0a063539",
-        ),
-        (ReleasePlatform::Windows, true, WhisperBuildVariant::OpenBlas) => (
-            "whisper-blas-bin-x64.zip",
-            "3c319eab3e87f85883e1ff3d14426c0a1986c661c5eb5985e8af431ed9c4f71f",
-        ),
-        (ReleasePlatform::Windows, true, WhisperBuildVariant::Cuda) => (
-            "whisper-cublas-12.4.0-bin-x64.zip",
-            "106a2030eff8998e4ef320fe72e263a78449e9040386ee27c41ea80b001b601b",
         ),
         _ => return None,
     };

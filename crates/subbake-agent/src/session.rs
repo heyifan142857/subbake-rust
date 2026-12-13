@@ -385,10 +385,7 @@ pub struct AgentSessionStore {
 
 impl AgentSessionStore {
     pub fn new(project_root: PathBuf) -> Self {
-        // Preserve the caller-owned logical spelling. Canonicalizing here
-        // would leak macOS aliases and Windows verbatim paths into session
-        // locations after FileGuard has already separated logical identity
-        // from filesystem identity at the engine boundary.
+        // Preserve the caller-owned logical spelling. Keep resolved paths internal.
         Self {
             root: project_root.join(".subbake/agent/sessions"),
             project_root,

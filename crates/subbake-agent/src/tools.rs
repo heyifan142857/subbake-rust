@@ -528,7 +528,7 @@ const MANAGE_WHISPER_ARGS: &[ToolArgSpec] = &[
         "variant",
         StringArg,
         false,
-        "install variant: cpu, cuda, metal, vulkan, or openblas",
+        "install variant: cpu, cuda, vulkan, or openblas",
     ),
 ];
 const RUN_COMMAND_ARGS: &[ToolArgSpec] = &[
@@ -1090,14 +1090,11 @@ mod tests {
         let command = find_tool_spec("run_command").expect("command tool");
         let translate = find_tool_spec("translate_file").expect("translation tool");
         let linux = subbake_adapters::platform::CapabilitySet::from_target("linux", "x86_64");
-        let windows = subbake_adapters::platform::CapabilitySet::from_target("windows", "x86_64");
-        let mac = subbake_adapters::platform::CapabilitySet::from_target("macos", "aarch64");
 
         assert!(tool_is_available_for(command, linux));
-        assert!(!tool_is_available_for(command, windows));
-        assert!(!tool_is_available_for(command, mac));
-        assert!(tool_is_available_for(translate, windows));
-        assert!(tool_is_available_for(translate, mac));
+        assert!(tool_is_available_for(translate, linux));
+        let unknown = subbake_adapters::platform::CapabilitySet::from_target("unknown", "x86_64");
+        assert!(!tool_is_available_for(command, unknown));
     }
 
     proptest! {

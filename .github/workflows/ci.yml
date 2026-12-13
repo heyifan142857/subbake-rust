@@ -16,7 +16,7 @@ env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: "1"
   MSRV: "1.88.0"
-  RUST_TOOLCHAIN: "1.97.0"
+  RUST_TOOLCHAIN: "1.100.0"
 
 jobs:
   msrv:
@@ -69,46 +69,6 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Run tests
-        run: cargo test --workspace --no-fail-fast
-
-  platform:
-    name: ${{ matrix.name }} / lint and test
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: Windows x64
-            os: windows-2022
-          - name: macOS arm64
-            os: macos-15
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
-
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v7
-
-      - name: Select pinned Rust with Clippy
-        run: |
-          rustup toolchain install "${{ env.RUST_TOOLCHAIN }}" --profile minimal --component clippy
-          rustup default "${{ env.RUST_TOOLCHAIN }}"
-          rustc --version --verbose
-          cargo --version
-
-      - name: Cache Cargo artifacts
-        uses: actions/cache@v6
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-
-
-      - name: Run platform Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
-
-      - name: Run platform tests
         run: cargo test --workspace --no-fail-fast
 
       - name: Check CLI without the interactive agent

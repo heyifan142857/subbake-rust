@@ -698,12 +698,11 @@ mod tests {
         assert!(message.contains("Install the FFmpeg package"));
         assert!(message.contains("ffprobe -version"));
         assert!(!message.contains("sudo "));
-        assert!(!message.contains("brew "));
     }
 
     #[test]
     fn ffprobe_uses_the_same_ffmpeg_package_hint() {
-        let hint = ffmpeg_install_hint(OsStr::new("/missing/ffprobe.exe")).expect("FFmpeg hint");
+        let hint = ffmpeg_install_hint(OsStr::new("/missing/ffprobe")).expect("FFmpeg hint");
 
         assert!(hint.starts_with("Required media dependency `ffprobe` is missing"));
         assert!(hint.contains("Install the FFmpeg package"));
