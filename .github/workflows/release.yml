@@ -159,10 +159,38 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  studio:
+    name: Studio / native packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install GNU desktop and packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential binutils pkg-config cmake libfontconfig1-dev libfreetype-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-dev \
+            libx11-xcb-dev libxcb1-dev libvulkan1 mesa-vulkan-drivers \
+            xvfb xauth xdotool weston fonts-noto-cjk desktop-file-utils rpm cpio
+      - name: Package and smoke test extracted binaries
+        run: |
+          cargo test --locked -p subbake-desktop
+          scripts/package/studio.sh
+          bash scripts/ci/check_packages.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: subbake-studio-linux-x64
+          path: |
+            target/packages/*.deb
+            target/packages/*.rpm
+          if-no-files-found: error
+          retention-days: 14
+
   draft-release:
     name: Create draft pre-release
     if: github.ref_type == 'tag'
-    needs: build
+    needs: [build, studio]
     runs-on: ubuntu-22.04
     permissions:
       contents: write
@@ -177,10 +205,19 @@ jobs:
           path: dist
           merge-multiple: true
 
-      - name: Attest the release archive
+      - name: Verify and extend release checksums
+        run: |
+          cd dist
+          sha256sum --check SHA256SUMS
+          sha256sum *.deb *.rpm >> SHA256SUMS
+      - name: Attest the CLI archive, packages and checksums
         uses: actions/attest@v4
         with:
-          subject-path: dist/*-x86_64-unknown-linux-gnu.tar.gz
+          subject-path: |
+            dist/*-x86_64-unknown-linux-gnu.tar.gz
+            dist/*.deb
+            dist/*.rpm
+            dist/SHA256SUMS
 
       - name: Create GitHub draft
         env:
@@ -188,7 +225,7 @@ jobs:
         shell: bash
         run: |
           gh release create "$GITHUB_REF_NAME" \
-            dist/*-x86_64-unknown-linux-gnu.tar.gz dist/SHA256SUMS \
+            dist/*-x86_64-unknown-linux-gnu.tar.gz dist/*.deb dist/*.rpm dist/SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" \
             --verify-tag \
             --draft \

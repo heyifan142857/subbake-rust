@@ -1,0 +1,32 @@
+name: Offline speech acceptance
+on:
+  workflow_dispatch:
+    inputs:
+      device:
+        description: Preconfigured runner device
+        type: choice
+        options: [cpu, cuda]
+        default: cpu
+      model:
+        type: choice
+        options: [qwen3-asr-0.6b, qwen3-asr-1.7b]
+        default: qwen3-asr-0.6b
+
+permissions:
+  contents: read
+
+jobs:
+  speech:
+    if: github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, linux, x64, subbake-inference, "${{ inputs.device }}"]
+    timeout-minutes: 45
+    env:
+      HF_HUB_OFFLINE: "1"
+      DEVICE: ${{ inputs.device }}
+      MODEL: ${{ inputs.model }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: cargo build --locked -p subbake-cli
+      - run: bash scripts/ci/check_speech.sh

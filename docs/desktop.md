@@ -175,3 +175,47 @@ Install the matching package with `sudo apt install ./target/packages/subbake-st
 or `sudo dnf install ./target/packages/subbake-studio-*.rpm` when the directory
 contains only the intended version. Launch SubBake Studio from the application
 menu or run `sbake-gui`. Settings → About shows the installed version.
+
+## Studio workflow details
+
+- **Season QA** checks active subtitle pairs in the current season, counts
+  errors and warnings and compares repeated lines across episodes. Select
+  a file to return to its preview. Untranscribed media is skipped.
+
+- In the Agent composer, Enter adds a line and Ctrl+Enter sends. Use **@**
+  to insert an episode ID, Glossary or Issues. Episode mentions attach paths.
+  Issues includes up to 30 current source diagnostics. Click a reference
+  such as `S01E03 #12` to select row 12. Patch approvals show up to 100
+  changed cues per update patch when the segment count is stable. Inspect
+  the full patch for insertions, deletions and timing changes.
+- In Translation queue, drag a pending item's reorder handle onto another
+  handle. The current job continues. Source, output, progress and errors
+  appear alongside the episode. Use **Create new revision** or
+  **Re-transcribe + translate** on a completed episode, update timing or
+  source if needed, then start **Current**. Revisions use a new filename
+  and bypass recognition caches. The previous files stay on disk.
+- **Glossary** and **Memory** follow the active season and language pair.
+  Select a row to edit, then save. A glossary supports new entries.
+  Memory keys come from the translator. Changed files require reopening.
+  Finish edits before switching episodes, profiles or starting the queue.
+- In Local Models, **Change directory** switches managed storage without
+  moving files. **Link read-only** verifies recognized official snapshots
+  in the chosen parent directory before linking. **Reset directory** drops
+  the selection. The preference lives under the SubBake data home and is
+  shared with the CLI. SUBBAKE_MODELS takes precedence. A configured ASR
+  directory can override the default during transcription. Linked weights
+  still require the Python runtime.
+
+## Release and offline checks
+
+The release workflow builds Studio on Ubuntu 24.04, extracts both packages
+and tests X11 and Wayland without installing either package. A version tag
+includes the packages in the draft release with SHA-256 checksums and
+GitHub provenance attestations. These attestations are separate from RPM
+or repository signing.
+
+The manual Offline speech acceptance workflow runs on main with a dedicated
+self-hosted Linux x64 runner labelled subbake-inference and cpu or cuda.
+Preinstall the selected Qwen model, the forced aligner, their matching
+Python environment, FFmpeg and espeak-ng. The check verifies the snapshots
+and transcribes a short generated English sample with offline inference.
