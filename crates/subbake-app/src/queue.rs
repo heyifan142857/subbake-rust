@@ -48,3 +48,27 @@ impl QueueSnapshot {
         }
     }
 }
+
+impl QueueSnapshot {
+    pub fn move_to(&mut self, id: &str, target: &str) {
+        let index = |key: &str| self.pending.iter().position(|x| x == key);
+        if let (Some(from), Some(to)) = (index(id), index(target))
+            && let Some(item) = self.pending.remove(from)
+        {
+            self.pending.insert(to, item);
+        }
+    }
+}
+#[test]
+fn reorder_pending_in_either_direction() {
+    let mut q = QueueSnapshot::default();
+    for id in ["a", "b", "c"] {
+        q.add(id.into());
+    }
+    q.move_to("a", "c");
+    assert_eq!(q.pending, ["b", "c", "a"]);
+    q.move_to("a", "b");
+    assert_eq!(q.pending, ["a", "b", "c"]);
+    q.move_to("b", "missing");
+    assert_eq!(q.pending, ["a", "b", "c"]);
+}

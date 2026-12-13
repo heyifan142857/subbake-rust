@@ -3,6 +3,19 @@ use subbake_app::{
     queue::JobState,
     workspace::{EpisodeSource, JobRequest, Workspace as Series, WorkspaceSettings},
 };
+#[derive(Clone)]
+struct QueueDrag(String);
+impl Render for QueueDrag {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_3()
+            .py_1()
+            .rounded_md()
+            .bg(Theme::new(true).accent)
+            .text_color(Theme::new(true).bg)
+            .child(self.0.clone())
+    }
+}
 impl Workspace {
     pub(super) fn top_row(&self) -> usize {
         let s = self.scroll.0.borrow();
@@ -71,6 +84,7 @@ impl Workspace {
     }
     pub(super) fn preview_episode(&mut self, cx: &mut Context<Self>) {
         self.preview_id += 1;
+        self.memory = None;
         let id = self.preview_id;
         self.session.document = None;
         self.issues = false;
@@ -357,11 +371,49 @@ impl Workspace {
                     ),
             );
             if self.queue_view {
+                if let Some(out) = &ep.output {
+                    list = list.child(
+                        div()
+                            .text_xs()
+                            .text_color(t.muted)
+                            .child(out.display().to_string()),
+                    )
+                }
+                if let Some(src) = &ep.source {
+                    list = list.child(div().text_xs().text_color(t.muted).child(src.label()))
+                }
+                if ep.state == JobState::Running
+                    && let Some(p) = self.active.as_ref().and_then(|a| a.progress.as_ref())
+                {
+                    list = list.child(
+                        div()
+                            .text_xs()
+                            .text_color(t.accent)
+                            .child(format!("{} · {}", p.stage, p.current)),
+                    );
+                }
                 if let JobState::Failed(reason) = &ep.state {
                     list = list.child(div().text_color(t.danger).child(reason.clone()));
                 }
                 if queued {
                     let id = ep.id.clone();
+                    let target = id.clone();
+                    list = list.child(
+                        div()
+                            .id(("drag", i))
+                            .p_1()
+                            .text_color(t.accent)
+                            .cursor_pointer()
+                            .child("⠿  Drag to reorder")
+                            .on_drag(QueueDrag(id.clone()), |d, _, _, cx| cx.new(|_| d.clone()))
+                            .on_drop(cx.listener(move |v, d: &QueueDrag, _, cx| {
+                                if let Some(s) = &mut v.series {
+                                    s.snapshot.queue.move_to(&d.0, &target);
+                                    v.persist();
+                                    cx.notify()
+                                }
+                            })),
+                    );
                     list = list.child(button(t, ("first", i), "Move to front", true).on_click(
                         cx.listener(move |v, _, _, cx| {
                             if let Some(s) = &mut v.series {
@@ -450,6 +502,18 @@ impl Workspace {
                     v.queue_view = !v.queue_view;
                     cx.notify()
                 })),
+            )
+            .child(
+                row()
+                    .gap_1()
+                    .child(
+                        button(t, "terms", "Glossary", self.idle())
+                            .on_click(cx.listener(|v, _, _, cx| v.season_data(false, false, cx))),
+                    )
+                    .child(
+                        button(t, "memory", "Memory", self.idle())
+                            .on_click(cx.listener(|v, _, _, cx| v.season_data(true, false, cx))),
+                    ),
             )
             .child(list);
         for pair in [

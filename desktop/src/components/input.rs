@@ -48,6 +48,13 @@ impl Input {
         })
     }
 
+    pub fn set_text(&mut self, text: String) {
+        self.cursor = text.len();
+        self.anchor = self.cursor;
+        self.text = text;
+        self.layout.clear();
+        self.marked = None;
+    }
     pub fn composer(cx: &mut App) -> Entity<Self> {
         let field = Self::new(String::new(), cx);
         field.update(cx, |f, _| f.multi = true);

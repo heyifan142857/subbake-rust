@@ -15,4 +15,5 @@ pub use subbake_core::{
 pub use task::TaskContext;
 pub mod models;
 pub mod queue;
+pub mod season_memory;
 pub mod workspace;

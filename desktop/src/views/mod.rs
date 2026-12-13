@@ -1,4 +1,5 @@
 mod agent;
+mod memory;
 mod models;
 mod preview;
 mod series;
@@ -22,6 +23,7 @@ pub struct Workspace {
     series: Option<Box<subbake_app::workspace::Workspace>>,
     preview_id: u64,
     queue_view: bool,
+    memory: Option<memory::EditorState>,
     checked: std::collections::BTreeSet<String>,
     drag: Option<bool>,
     left: f32,
@@ -54,6 +56,7 @@ impl Workspace {
                 series: None,
                 preview_id: 0,
                 queue_view: false,
+                memory: None,
                 checked: Default::default(),
                 drag: None,
                 left: 248.,
@@ -215,11 +218,13 @@ impl Workspace {
             }
             Outcome::Series(series) => {
                 self.chat = agent::Chat::new(cx);
+                self.memory = None;
                 self.attach(series, cx)
             }
             Outcome::Episode(result) => self.record(*result, cx),
             Outcome::Opened(doc) => {
                 self.chat = agent::Chat::new(cx);
+                self.memory = None;
                 self.series = None;
                 self.preview_id += 1;
                 self.queue_view = false;
@@ -664,7 +669,11 @@ impl Render for Workspace {
                             && window.viewport_size().width >= px(640. + self.left),
                         |el| el.child(self.browser(cx)),
                     )
-                    .child(self.preview_panel(cx))
+                    .child(if let Some(e) = &self.memory {
+                        self.memory_panel(e, cx)
+                    } else {
+                        self.preview_panel(cx)
+                    })
                     .when(
                         self.series.as_ref().is_some_and(|s| !s.snapshot.collapsed)
                             && window.viewport_size().width < px(640. + self.left),
