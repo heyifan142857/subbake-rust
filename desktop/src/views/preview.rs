@@ -349,12 +349,21 @@ impl Workspace {
                     .or_else(|| p.source.iter().find(|s| s.id == original.id))
             })
             .unwrap_or(original);
-        let right = pair.and_then(|p| {
-            p.translated
-                .get(index)
-                .filter(|s| s.id == left.id)
-                .or_else(|| p.translated.iter().find(|s| s.id == left.id))
-        });
+        let right = pair
+            .and_then(|p| {
+                p.translated
+                    .get(index)
+                    .filter(|s| s.id == left.id)
+                    .or_else(|| p.translated.iter().find(|s| s.id == left.id))
+            })
+            .or_else(|| {
+                doc.saved
+                    .as_ref()?
+                    .document
+                    .segments
+                    .get(index)
+                    .filter(|s| s.id == left.id)
+            });
         Some(SegmentRow {
             flagged: doc.flagged.contains(&original.id),
             end: left.end.as_deref(),

@@ -1,0 +1,465 @@
+use super::*;
+use subbake_app::{
+    queue::JobState,
+    translation::TranslationResult,
+    workspace::{EpisodeSource, JobRequest, Workspace as Series, WorkspaceSettings},
+};
+impl Workspace {
+    pub(super) fn persist(&mut self) {
+        if let Some(s) = &mut self.series {
+            s.snapshot.agent = self.agent;
+            if let Err(e) = s.save() {
+                s.snapshot.queue.enabled = false;
+                self.session.error = Some(tasks::message(&e));
+            }
+        }
+    }
+    pub(super) fn store_options(&mut self) {
+        if let (Some(s), Some(c)) = (&mut self.series, &self.session.config) {
+            let o = &c.overrides;
+            s.settings = WorkspaceSettings {
+                profile: c.profile.clone(),
+                source: o.translation.source_language.clone(),
+                target: o.translation.target_language.clone(),
+                mode: o.translation.mode,
+                bilingual: o.output.bilingual,
+            };
+            self.persist();
+        }
+    }
+    pub(super) fn attach(&mut self, s: Box<Series>, cx: &mut Context<Self>) {
+        self.checked.clear();
+        self.queue_view = false;
+        self.agent = s.snapshot.agent;
+        if let Some(c) = &mut self.session.config {
+            let o = &s.settings;
+            c.select_profile(o.profile.clone().or_else(|| c.file.default_profile.clone()));
+            c.overrides.translation.source_language = o.source.clone();
+            c.overrides.translation.target_language = o.target.clone();
+            c.overrides.translation.mode = o.mode;
+            c.overrides.output.bilingual = o.bilingual;
+        }
+        self.series = Some(s);
+        self.preview_episode(cx);
+    }
+    pub(super) fn toggle_browser(&mut self, cx: &mut Context<Self>) {
+        if let Some(s) = &mut self.series {
+            s.snapshot.collapsed = !s.snapshot.collapsed;
+            self.persist();
+            cx.notify()
+        }
+    }
+    fn preview_episode(&mut self, cx: &mut Context<Self>) {
+        self.preview_id += 1;
+        let id = self.preview_id;
+        self.session.document = None;
+        self.issues = false;
+        self.selected = None;
+        self.scroll = UniformListScrollHandle::new();
+        self.persist();
+        cx.notify();
+        let Some(s) = &self.series else { return };
+        let Some(ep) = s
+            .snapshot
+            .episodes
+            .iter()
+            .find(|e| Some(&e.id) == s.snapshot.current.as_ref())
+        else {
+            return;
+        };
+        let path = match &ep.source {
+            Some(EpisodeSource::Subtitle(p)) => p,
+            _ => match &ep.original {
+                Some(p) => p,
+                None => return,
+            },
+        };
+        let path = s.root.join(path);
+        let saved = ep.output.as_ref().map(|p| s.root.join(p));
+        let task = cx.background_executor().spawn(async move {
+            let mut out = Command::Open(path).execute(&Default::default())?;
+            if let (Outcome::Opened(doc), Some(p)) = (&mut out, saved) {
+                doc.saved = Some(subbake_app::inspection::inspect_subtitle(&p)?);
+            }
+            Ok::<_, subbake_app::AppError>(out)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |v, cx| {
+                if v.preview_id == id {
+                    match result {
+                        Ok(Outcome::Opened(d)) => v.session.document = Some(*d),
+                        Err(e) => v.session.error = Some(tasks::message(&e)),
+                        _ => (),
+                    }
+                    cx.notify()
+                }
+            });
+        })
+        .detach();
+    }
+    pub(super) fn enqueue(&mut self, scope: &str, cx: &mut Context<Self>) {
+        let Some(s) = &mut self.series else { return };
+        let a = &mut s.snapshot;
+        let season = a
+            .episodes
+            .iter()
+            .find(|e| Some(&e.id) == a.current.as_ref())
+            .map(|e| e.season);
+        for ep in &mut a.episodes {
+            let include = match scope {
+                "Current" => Some(&ep.id) == a.current.as_ref(),
+                "Season" => Some(ep.season) == season,
+                "Selected" => self.checked.contains(&ep.id),
+                "Retry" => matches!(ep.state, JobState::Failed(_)),
+                _ => true,
+            };
+            if include
+                && ep.source.is_some()
+                && !matches!(ep.state, JobState::Running | JobState::Completed)
+            {
+                ep.state = JobState::Pending;
+                a.queue.add(ep.id.clone());
+            }
+        }
+        a.queue.enabled = true;
+        self.persist();
+        self.pump(cx);
+        cx.notify();
+    }
+    fn pump(&mut self, cx: &mut Context<Self>) {
+        if !self.idle() || self.closing {
+            return;
+        }
+        let Some(s) = &mut self.series else { return };
+        if !s.snapshot.queue.enabled {
+            return;
+        }
+        let Some(Ok(settings)) = self.session.config.as_ref().map(|c| c.settings()) else {
+            s.snapshot.queue.enabled = false;
+            self.session.error = Some("Check your profile before starting the queue".into());
+            return;
+        };
+        let Some(id) = s.snapshot.queue.start_next() else {
+            return;
+        };
+        let Some(ep) = s.snapshot.episodes.iter_mut().find(|e| e.id == id) else {
+            return;
+        };
+        ep.state = JobState::Running;
+        let job = JobRequest {
+            root: s.root.clone(),
+            episode: ep.clone(),
+            settings,
+        };
+        self.persist();
+        if self
+            .series
+            .as_ref()
+            .is_some_and(|s| s.snapshot.queue.enabled)
+        {
+            self.run(Command::Episode(Box::new(job)), cx);
+        }
+        if self.active.is_none()
+            && let Some(s) = &mut self.series
+        {
+            s.snapshot.queue.recover();
+        }
+    }
+    pub(super) fn record(
+        &mut self,
+        path: PathBuf,
+        result: Box<TranslationResult>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(s) = &mut self.series else { return };
+        let a = &mut s.snapshot;
+        let Some(ep) = a
+            .episodes
+            .iter_mut()
+            .find(|e| Some(&e.id) == a.queue.running.as_ref())
+        else {
+            return;
+        };
+        let Some(out) = &result.outcome.output_path else {
+            self.session.error = Some("No output written".into());
+            return;
+        };
+        ep.output = out.strip_prefix(&s.root).ok().map(PathBuf::from);
+        ep.original = path.strip_prefix(&s.root).ok().map(PathBuf::from);
+        ep.state = JobState::Completed;
+        if a.current == a.queue.running {
+            if let Some(d) = &mut self.session.document {
+                d.result = Some(*result)
+            } else {
+                self.preview_episode(cx)
+            }
+        }
+    }
+    pub(super) fn end_job(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = &mut self.series else { return };
+        let a = &mut s.snapshot;
+        if let Some(id) = a.queue.running.take()
+            && let Some(e) = a.episodes.iter_mut().find(|e| e.id == id)
+            && e.state == JobState::Running
+        {
+            if self.closing {
+                e.state = JobState::Pending;
+                a.queue.pending.push_front(id);
+            } else {
+                e.state = self
+                    .session
+                    .error
+                    .clone()
+                    .map_or(JobState::Cancelled, JobState::Failed);
+            }
+        }
+        self.persist();
+        self.pump(cx);
+    }
+    pub(super) fn totals(&self, s: &Series) -> String {
+        let a = &s.snapshot;
+        format!(
+            "{}  ·  {}/{} done  ·  {} queued",
+            a.queue.running.as_deref().unwrap_or("Series"),
+            a.episodes
+                .iter()
+                .filter(|e| e.state == JobState::Completed)
+                .count(),
+            a.episodes.len(),
+            a.queue.pending.len()
+        )
+    }
+    pub(super) fn browser(&self, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let Some(s) = &self.series else { return div() };
+        let a = &s.snapshot;
+        let mut list = column()
+            .id("episodes")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .gap_1();
+        let mut season = None;
+        let mut entries = a.episodes.iter().collect::<Vec<_>>();
+        if self.queue_view {
+            entries.sort_by_key(|e| {
+                if e.state == JobState::Running {
+                    0
+                } else {
+                    a.queue
+                        .pending
+                        .iter()
+                        .position(|x| x == &e.id)
+                        .map_or(usize::MAX, |i| i + 1)
+                }
+            });
+        }
+        for (i, ep) in entries.into_iter().enumerate() {
+            if !self.queue_view && season != Some(ep.season) {
+                season = Some(ep.season);
+                list = list.child(
+                    div()
+                        .py_2()
+                        .text_color(t.muted)
+                        .child(format!("Season {:02}", ep.season)),
+                );
+            }
+            let id = ep.id.clone();
+            let key = id.clone();
+            let current = a.current.as_ref() == Some(&id);
+            let queued = a.queue.pending.contains(&id);
+            let state = match &ep.state {
+                _ if ep.source.is_none() => "Needs attention",
+                JobState::Pending if queued => "Queued",
+                JobState::Pending => "Ready",
+                JobState::Running => "Running",
+                JobState::Completed => "Done",
+                JobState::Failed(_) => "Failed",
+                JobState::Cancelled => "Cancelled",
+            };
+            list = list.child(
+                row()
+                    .flex_none()
+                    .gap_1()
+                    .child(
+                        button(
+                            t,
+                            ("check", i),
+                            if self.checked.contains(&id) {
+                                "✓"
+                            } else {
+                                "○"
+                            },
+                            true,
+                        )
+                        .on_click(cx.listener(move |v, _, _, cx| {
+                            if !v.checked.remove(&key) {
+                                v.checked.insert(key.clone());
+                            }
+                            cx.notify()
+                        })),
+                    )
+                    .child(
+                        column()
+                            .id(("ep", i))
+                            .flex_1()
+                            .min_w_0()
+                            .cursor_pointer()
+                            .px_2()
+                            .py_1()
+                            .rounded_md()
+                            .hover(|e| e.bg(t.tint))
+                            .when(current, |e| e.bg(t.tint).text_color(t.accent))
+                            .child(div().truncate().child(id.clone()))
+                            .child(div().text_xs().text_color(t.muted).child(state))
+                            .on_click(cx.listener(move |v, _, _, cx| {
+                                if let Some(w) = &mut v.series {
+                                    w.snapshot.current = Some(id.clone());
+                                    v.preview_episode(cx)
+                                }
+                            })),
+                    ),
+            );
+            if self.queue_view {
+                if let JobState::Failed(reason) = &ep.state {
+                    list = list.child(div().text_color(t.danger).child(reason.clone()));
+                }
+                if queued {
+                    let id = ep.id.clone();
+                    list = list.child(button(t, ("first", i), "Move to front", true).on_click(
+                        cx.listener(move |v, _, _, cx| {
+                            if let Some(s) = &mut v.series {
+                                s.snapshot.queue.prioritize(&id);
+                                v.persist();
+                                cx.notify()
+                            }
+                        }),
+                    ));
+                }
+            }
+            if current {
+                for (j, src) in ep.choices.iter().enumerate() {
+                    let active = ep.source.as_ref() == Some(src);
+                    let src = src.clone();
+                    list = list.child(
+                        div()
+                            .id(("src", j))
+                            .flex_none()
+                            .cursor_pointer()
+                            .text_xs()
+                            .pl_2()
+                            .py_1()
+                            .text_color(if active { t.accent } else { t.muted })
+                            .child(format!(
+                                "{} {}",
+                                if active { "●" } else { "○" },
+                                src.label()
+                            ))
+                            .when(
+                                !queued
+                                    && ep.state != JobState::Running
+                                    && ep.state != JobState::Completed,
+                                |d| {
+                                    d.on_click(cx.listener(move |v, _, _, cx| {
+                                        if let Some(s) = &mut v.series
+                                            && let Some(e) =
+                                                s.snapshot.episodes.iter_mut().find(|e| {
+                                                    Some(&e.id) == s.snapshot.current.as_ref()
+                                                })
+                                        {
+                                            e.source = Some(src.clone());
+                                            e.original = None;
+                                            v.preview_episode(cx)
+                                        }
+                                    }))
+                                },
+                            ),
+                    );
+                }
+            }
+        }
+        let mut panel = column()
+            .bg(t.panel)
+            .w(px(248.))
+            .flex_none()
+            .h_full()
+            .p_3()
+            .gap_2()
+            .border_r_1()
+            .border_color(t.line)
+            .child(
+                div().truncate().font_weight(FontWeight::SEMIBOLD).child(
+                    s.root
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned(),
+                ),
+            )
+            .child(div().text_xs().text_color(t.muted).child(self.totals(s)))
+            .child(
+                button(
+                    t,
+                    "queue",
+                    if self.queue_view {
+                        "Episodes"
+                    } else {
+                        "Translation queue"
+                    },
+                    true,
+                )
+                .on_click(cx.listener(|v, _, _, cx| {
+                    v.queue_view = !v.queue_view;
+                    cx.notify()
+                })),
+            )
+            .child(list);
+        for pair in [
+            ["Current", "Selected"],
+            ["Season", "All"],
+            ["Retry", if a.queue.enabled { "Pause" } else { "Resume" }],
+        ] {
+            let mut r = row().gap_1();
+            for action in pair {
+                r = r.child(
+                    button(t, action, action, true)
+                        .flex_1()
+                        .on_click(cx.listener(move |v, _, _, cx| {
+                            if matches!(action, "Pause" | "Resume") {
+                                if let Some(s) = &mut v.series {
+                                    s.snapshot.queue.enabled = action == "Resume";
+                                    v.pump(cx);
+                                    cx.notify()
+                                }
+                            } else {
+                                v.enqueue(action, cx)
+                            }
+                        })),
+                );
+            }
+            panel = panel.child(r);
+        }
+        panel.child(
+            button(t, "stop-all", "Cancel queue", true).on_click(cx.listener(|v, _, _, cx| {
+                if let Some(s) = &mut v.series {
+                    let a = &mut s.snapshot;
+                    a.queue.enabled = false;
+                    for e in &mut a.episodes {
+                        if a.queue.pending.contains(&e.id) {
+                            e.state = JobState::Cancelled;
+                        }
+                    }
+                    a.queue.pending.clear();
+                    if a.queue.running.is_some()
+                        && let Some(job) = &mut v.active
+                    {
+                        job.cancel()
+                    }
+                    v.persist();
+                    cx.notify()
+                }
+            })),
+        )
+    }
+}

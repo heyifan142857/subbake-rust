@@ -110,6 +110,7 @@ impl Workspace {
             && let Some(config) = &mut self.session.config
         {
             change(config);
+            self.store_options();
             self.session.reset_status();
             self.menu = None;
         }
@@ -288,6 +289,10 @@ impl Workspace {
     }
 
     pub(super) fn translate(&mut self, cx: &mut Context<Self>) {
+        if self.series.is_some() {
+            self.enqueue("Current", cx);
+            return;
+        }
         if !self.can_translate() {
             return;
         }

@@ -46,6 +46,7 @@ pub const MODES: [(TranslationMode, &str); 3] = [
 
 pub struct Document {
     pub input: SubtitleInspection,
+    pub saved: Option<SubtitleInspection>,
     pub flagged: std::collections::HashSet<String>,
     pub destination: Option<PathBuf>,
     pub result: Option<TranslationResult>,

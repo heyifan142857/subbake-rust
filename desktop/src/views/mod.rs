@@ -1,5 +1,6 @@
 mod agent;
 mod preview;
+mod series;
 use crate::components::{icon, tool};
 mod settings;
 mod sidebar;
@@ -17,6 +18,10 @@ use settings::Editor;
 use std::path::PathBuf;
 
 pub struct Workspace {
+    series: Option<Box<subbake_app::workspace::Workspace>>,
+    preview_id: u64,
+    queue_view: bool,
+    checked: std::collections::BTreeSet<String>,
     session: Session,
     focus: FocusHandle,
     theme: Theme,
@@ -41,6 +46,10 @@ impl Workspace {
             let focus = cx.focus_handle();
             focus.focus(window, cx);
             let mut view = Self {
+                series: None,
+                preview_id: 0,
+                queue_view: false,
+                checked: Default::default(),
                 session: Session::default(),
                 focus,
                 theme: Theme::new(true),
@@ -64,6 +73,7 @@ impl Workspace {
         let weak = view.downgrade();
         window.on_window_should_close(cx, move |_, cx| {
             weak.update(cx, |view, cx| {
+                view.persist();
                 let Some(active) = &mut view.active else {
                     return true;
                 };
@@ -90,6 +100,7 @@ impl Workspace {
         self.session.reset_status();
         self.next_id += 1;
         let id = self.next_id;
+        let episode = matches!(command, Command::Episode(_));
         let loading = matches!(command, Command::Load);
         cx.notify();
         let (active, updates) = match Active::start(id, command) {
@@ -114,10 +125,7 @@ impl Workspace {
                         return;
                     }
                     view.active = None;
-                    if view.closing {
-                        cx.quit();
-                        return;
-                    }
+
                     match update {
                         Some(Update::Finished(Ok(outcome))) => view.finish(outcome, loading, cx),
                         Some(Update::Finished(Err(e))) if e.is_cancelled() => {
@@ -134,6 +142,13 @@ impl Workspace {
                                 Some("Worker stopped unexpectedly. Try again.".into())
                         }
                     }
+                    if episode {
+                        view.end_job(cx);
+                    }
+                    if view.closing {
+                        cx.quit();
+                        return;
+                    }
                     if let Some(path) = view.startup.take() {
                         view.run(Command::Open(path), cx);
                     }
@@ -149,7 +164,15 @@ impl Workspace {
     fn finish(&mut self, outcome: Outcome, loading: bool, cx: &mut Context<Self>) {
         let session = &mut self.session;
         match outcome {
+            Outcome::Series(series) => self.attach(series, cx),
+            Outcome::Episode(path, result) => self.record(path, result, cx),
             Outcome::Opened(doc) => {
+                self.series = None;
+                self.preview_id += 1;
+                self.queue_view = false;
+                if let Some(c) = &mut session.config {
+                    c.select_profile(c.file.default_profile.clone());
+                }
                 session.document = Some(*doc);
                 self.issues = false;
                 self.selected = None;
@@ -194,6 +217,9 @@ impl Workspace {
     }
 
     fn pick(&mut self, save: bool, cx: &mut Context<Self>) {
+        self.dialog(save, false, cx)
+    }
+    fn dialog(&mut self, save: bool, folder: bool, cx: &mut Context<Self>) {
         if !self.idle() || self.editor.is_some() {
             return;
         }
@@ -223,10 +249,17 @@ impl Workspace {
             .boxed_local()
         } else {
             let picker = cx.prompt_for_paths(PathPromptOptions {
-                files: true,
-                directories: false,
+                files: !folder,
+                directories: folder,
                 multiple: false,
-                prompt: Some("Open subtitles".into()),
+                prompt: Some(
+                    if folder {
+                        "Open folder"
+                    } else {
+                        "Open subtitles"
+                    }
+                    .into(),
+                ),
             });
             async move {
                 picker
@@ -329,6 +362,9 @@ impl Workspace {
                             .child(format!("{:.0}%", r * 100.)),
                     )
                 });
+            if let Some(s) = &self.series {
+                bar = bar.child(self.totals(s));
+            }
             return bar.justify_between().child(
                 button(t, "cancel", "Cancel", !active.cancelling).on_click(cx.listener(
                     |view, _, _, cx| {
@@ -435,7 +471,8 @@ impl Render for Workspace {
         let t = self.theme;
         let idle = self.idle();
         let editing = self.editor.is_some();
-        let drawer = window.viewport_size().width < px(1150.);
+        let drawer =
+            window.viewport_size().width < px(if self.series.is_some() { 1398. } else { 1150. });
         let drawer_height = window.viewport_size().height - px(74.);
         let agent = self.agent && !editing;
         let options = self.options && !editing && self.session.document.is_some();
@@ -489,10 +526,20 @@ impl Render for Workspace {
                         ),
                     )
                     .when(!editing, |el| {
-                        el.child(
+                        el.when(self.series.is_some(), |e| {
+                            e.child(
+                                button(t, "browser", "Episodes", true)
+                                    .on_click(cx.listener(|v, _, _, cx| v.toggle_browser(cx))),
+                            )
+                        })
+                        .child(
+                            button(t, "folder", "Open Folder", idle)
+                                .on_click(cx.listener(|v, _, _, cx| v.dialog(false, true, cx))),
+                        )
+                        .child(
                             tool(t, "open")
                                 .child(icon("folder", t.text))
-                                .child("Open")
+                                .child("Open File")
                                 .when(idle, |b| {
                                     b.on_click(cx.listener(|v, _, _, cx| v.pick(false, cx)))
                                 }),
@@ -549,7 +596,26 @@ impl Render for Workspace {
                     .flex_1()
                     .min_h_0()
                     .relative()
+                    .when(
+                        self.series.as_ref().is_some_and(|s| !s.snapshot.collapsed)
+                            && window.viewport_size().width >= px(900.),
+                        |el| el.child(self.browser(cx)),
+                    )
                     .child(self.preview_panel(cx))
+                    .when(
+                        self.series.as_ref().is_some_and(|s| !s.snapshot.collapsed)
+                            && window.viewport_size().width < px(900.),
+                        |el| {
+                            el.child(
+                                self.browser(cx)
+                                    .absolute()
+                                    .top_0()
+                                    .bottom_0()
+                                    .left_0()
+                                    .occlude(),
+                            )
+                        },
+                    )
                     .when(options, |el| {
                         el.child(
                             div()
@@ -577,7 +643,9 @@ impl Render for Workspace {
                 if key.key == "j" && (key.modifiers.control || key.modifiers.platform) {
                     view.toggle_agent(cx);
                 } else if key.key == "o" && (key.modifiers.control || key.modifiers.platform) {
-                    view.pick(false, cx);
+                    view.dialog(false, key.modifiers.shift, cx);
+                } else if key.key == "b" && key.modifiers.control {
+                    view.toggle_browser(cx);
                 } else if key.key == "enter" && (key.modifiers.control || key.modifiers.platform) {
                     view.translate(cx);
                 } else if key.key == "escape" {

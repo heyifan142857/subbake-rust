@@ -13,6 +13,7 @@ use subbake_app::{
 
 pub enum Command {
     Load,
+    Episode(Box<subbake_app::workspace::JobRequest>),
     Open(PathBuf),
     Translate(Box<TranslationRequest>),
     Save(PathBuf, Box<SettingsEdit>),
@@ -20,6 +21,8 @@ pub enum Command {
 }
 
 pub enum Outcome {
+    Series(Box<subbake_app::workspace::Workspace>),
+    Episode(PathBuf, Box<TranslationResult>),
     Config(Box<Configuration>),
     Opened(Box<Document>),
     Confirm(Box<TranslationRequest>),
@@ -31,6 +34,7 @@ impl Command {
     fn label(&self) -> &'static str {
         match self {
             Self::Load => "Loading settings",
+            Self::Episode(_) => "Processing episode",
             Self::Open(_) => "Checking subtitles",
             Self::Translate(_) => "Translating",
             Self::Save(..) => "Saving settings",
@@ -38,7 +42,7 @@ impl Command {
         }
     }
 
-    fn execute(self, cx: &TaskContext) -> AppResult<Outcome> {
+    pub fn execute(self, cx: &TaskContext) -> AppResult<Outcome> {
         cx.cancellation.check()?;
         match self {
             Self::Load => {
@@ -50,6 +54,13 @@ impl Command {
                 let file = configuration::save(&path, *change)?;
                 Ok(Outcome::Config(Box::new(Configuration::new(path, file))))
             }
+            Self::Episode(job) => {
+                let (path, result) = job.run(cx)?;
+                Ok(Outcome::Episode(path, Box::new(result)))
+            }
+            Self::Open(path) if path.is_dir() => Ok(Outcome::Series(Box::new(
+                subbake_app::workspace::Workspace::open(&path, cx)?,
+            ))),
             Self::Open(path) => {
                 if !is_supported_subtitle_path(&path) || !path.is_file() {
                     return Err(AppError::invalid_input(
@@ -67,6 +78,7 @@ impl Command {
                         .collect(),
                     input,
                     destination: None,
+                    saved: None,
                     result: None,
                 })))
             }
