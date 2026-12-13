@@ -48,6 +48,18 @@ impl Input {
         })
     }
 
+    pub fn add_mention(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let prefix = if self.cursor > 0 && !self.text[..self.cursor].ends_with(char::is_whitespace)
+        {
+            " "
+        } else {
+            ""
+        };
+        self.insert(None, &format!("{prefix}@{name} "));
+        self.focus.focus(window, cx);
+        window.notify_text_input_changed(&self.focus);
+        cx.notify()
+    }
     pub fn set_text(&mut self, text: String) {
         self.cursor = text.len();
         self.anchor = self.cursor;

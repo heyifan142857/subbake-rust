@@ -185,7 +185,25 @@ fn translate_subtitles(prompt: &str) -> CoreResult<BatchTranslationResult> {
         let translation = if text.trim().is_empty() {
             String::new()
         } else {
-            format!("[MOCK-{tag}] {text}")
+            // Simulate a translated name inside the protected marker, so the
+            // normal validation and cache rules still run on the mock backend.
+            let mut rendered = String::new();
+            let mut rest = text.as_str();
+            while let Some((prefix, tail)) = rest.split_once("⟦N") {
+                rendered.push_str(prefix);
+                rendered.push_str("⟦N");
+                rest = tail;
+                if let Some((index, after)) = tail.split_once('⟧')
+                    && index.parse::<usize>().is_ok()
+                    && after.contains(&format!("⟦/N{index}⟧"))
+                {
+                    rendered.push_str(index);
+                    rendered.push_str("⟧Mock·");
+                    rest = after;
+                }
+            }
+            rendered.push_str(rest);
+            format!("[MOCK-{tag}] {rendered}")
         };
         lines.push(TranslationLine { id, translation });
 

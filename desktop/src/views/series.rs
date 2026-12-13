@@ -85,6 +85,7 @@ impl Workspace {
     pub(super) fn preview_episode(&mut self, cx: &mut Context<Self>) {
         self.preview_id += 1;
         self.memory = None;
+        self.report = None;
         let id = self.preview_id;
         self.session.document = None;
         self.issues = false;
@@ -128,6 +129,9 @@ impl Workspace {
                         Ok(Outcome::Opened(d)) => {
                             v.selected =
                                 v.selected.filter(|i| *i < d.input.document.segments.len());
+                            if let Some(ix) = v.selected {
+                                v.scroll.scroll_to_item(ix, gpui::ScrollStrategy::Center);
+                            }
                             v.session.document = Some(*d)
                         }
                         Err(e) => v.session.error = Some(tasks::message(&e)),
@@ -140,6 +144,10 @@ impl Workspace {
         .detach();
     }
     pub(super) fn enqueue(&mut self, scope: &str, cx: &mut Context<Self>) {
+        if self.picking {
+            return;
+        }
+        self.report = None;
         let Some(s) = &mut self.series else { return };
         let a = &mut s.snapshot;
         let season = a
@@ -434,16 +442,10 @@ impl Workspace {
                     } else {
                         "Create new revision"
                     };
-                    list=list.child(button(t,"revision",label,true).on_click(cx.listener(|v,_,_,cx|{
-                        if !v.idle(){return}
-                        if let Some(s)=&mut v.series && let Some(e)=s.snapshot.episodes.iter_mut().find(|e|Some(&e.id)==s.snapshot.current.as_ref() && e.state==JobState::Completed){
-                            e.revision=e.revision.saturating_add(1);
-                            e.state=JobState::Pending;
-                            v.persist();
-                            v.session.message=Some("Revision ready. Choose source and timing, then Current to run. Previous files are preserved.".into());
-                            cx.notify()
-                        }
-                    })));
+                    list = list.child(
+                        button(t, "revision", label, true)
+                            .on_click(cx.listener(|v, _, _, cx| v.prepare_revision(cx))),
+                    );
                 }
                 for (j, src) in ep.choices.iter().enumerate() {
                     let active = ep.source.as_ref() == Some(src);
@@ -534,6 +536,10 @@ impl Workspace {
                             .on_click(cx.listener(|v, _, _, cx| v.season_data(true, false, cx))),
                     ),
             )
+            .child(
+                button(t, "check-season", "Season QA", self.idle())
+                    .on_click(cx.listener(|v, _, _, cx| v.inspect_season(cx))),
+            )
             .child(list);
         for pair in [
             ["Current", "Selected"],
@@ -584,6 +590,22 @@ impl Workspace {
     }
 }
 impl Workspace {
+    fn prepare_revision(&mut self, cx: &mut Context<Self>) {
+        if !self.idle() {
+            return;
+        }
+        if let Some(s) = &mut self.series
+            && let Some(e) = s.snapshot.episodes.iter_mut().find(|e| {
+                Some(&e.id) == s.snapshot.current.as_ref() && e.state == JobState::Completed
+            })
+        {
+            e.revision = e.revision.saturating_add(1);
+            e.state = JobState::Pending;
+            self.persist();
+            self.session.message=Some("Revision ready. Choose source and timing, then Current to run. Previous files are preserved.".into());
+            cx.notify()
+        }
+    }
     pub(super) fn jump_path(
         &mut self,
         path: &std::path::Path,
@@ -598,8 +620,7 @@ impl Workspace {
                     || e.source.as_ref().is_some_and(|src| src.path() == rel)
             }) {
                 let id = e.id.clone();
-                s.snapshot.current = Some(id.clone());
-                s.snapshot.scroll.insert(id, index);
+                s.snapshot.current = Some(id);
                 self.preview_episode(cx);
                 self.selected = Some(index);
                 return;

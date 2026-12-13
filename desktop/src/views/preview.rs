@@ -282,20 +282,24 @@ impl Workspace {
                                         div()
                                             .flex_1()
                                             .min_w_0()
+                                            .overflow_hidden()
+                                            .max_h(px(44.))
                                             .line_clamp(2)
-                                            .child(left.to_owned()),
+                                            .child(left.replace('\n', "  ")),
                                     )
                                     .child(
                                         div()
                                             .flex_1()
                                             .min_w_0()
+                                            .overflow_hidden()
+                                            .max_h(px(44.))
                                             .line_clamp(2)
                                             .text_color(if right.is_some() {
                                                 t.text
                                             } else {
                                                 t.muted
                                             })
-                                            .child(right.unwrap_or("—").to_owned()),
+                                            .child(right.unwrap_or("—").replace('\n', "  ")),
                                     )
                                     .child(
                                         div()

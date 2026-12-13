@@ -2,6 +2,7 @@ mod agent;
 mod memory;
 mod models;
 mod preview;
+mod report;
 mod series;
 use crate::components::{icon, tool};
 mod settings;
@@ -23,6 +24,7 @@ pub struct Workspace {
     series: Option<Box<subbake_app::workspace::Workspace>>,
     preview_id: u64,
     queue_view: bool,
+    report: Option<subbake_app::inspection::ProjectReport>,
     memory: Option<memory::EditorState>,
     checked: std::collections::BTreeSet<String>,
     drag: Option<bool>,
@@ -56,6 +58,7 @@ impl Workspace {
                 series: None,
                 preview_id: 0,
                 queue_view: false,
+                report: None,
                 memory: None,
                 checked: Default::default(),
                 drag: None,
@@ -219,12 +222,14 @@ impl Workspace {
             Outcome::Series(series) => {
                 self.chat = agent::Chat::new(cx);
                 self.memory = None;
+                self.report = None;
                 self.attach(series, cx)
             }
             Outcome::Episode(result) => self.record(*result, cx),
             Outcome::Opened(doc) => {
                 self.chat = agent::Chat::new(cx);
                 self.memory = None;
+                self.report = None;
                 self.series = None;
                 self.preview_id += 1;
                 self.queue_view = false;
@@ -669,7 +674,9 @@ impl Render for Workspace {
                             && window.viewport_size().width >= px(640. + self.left),
                         |el| el.child(self.browser(cx)),
                     )
-                    .child(if let Some(e) = &self.memory {
+                    .child(if let Some(r) = &self.report {
+                        self.report_panel(r, cx)
+                    } else if let Some(e) = &self.memory {
                         self.memory_panel(e, cx)
                     } else {
                         self.preview_panel(cx)
@@ -742,7 +749,11 @@ impl Render for Workspace {
                 } else if key.key == "b" && key.modifiers.control {
                     view.toggle_browser(cx);
                 } else if key.key == "enter" && (key.modifiers.control || key.modifiers.platform) {
-                    if !view.send_focused(window, cx) {
+                    if !view.send_focused(window, cx)
+                        && view.report.is_none()
+                        && view.memory.is_none()
+                        && view.editor.is_none()
+                    {
                         view.translate(cx);
                     }
                 } else if key.key == "escape" {

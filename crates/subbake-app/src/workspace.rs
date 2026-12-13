@@ -604,6 +604,63 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn mock_season_survives_restart_with_personal_names() -> AppResult<()> {
+        let dir = tempfile::tempdir()?;
+        let fixture = include_str!("../../subbake-core/tests/fixtures/duck_and_cover_excerpt.srt");
+        for i in 1..=12 {
+            fs::write(dir.path().join(format!("S01E{i}.srt")), fixture)?;
+        }
+        let cx = TaskContext::default();
+        let mut w = Workspace::open(dir.path(), &cx)?;
+        let settings = ResolvedSettings::default();
+        for e in &w.snapshot.episodes {
+            w.snapshot.queue.add(e.id.clone());
+        }
+        w.snapshot.queue.enabled = true;
+        for i in 0..12 {
+            let e = &mut w.snapshot.episodes[i];
+            assert_eq!(w.snapshot.queue.start_next().as_ref(), Some(&e.id));
+            let job = JobRequest {
+                root: w.root.clone(),
+                episode: e.clone(),
+                settings: settings.clone(),
+                speech: SpeechOptions::default(),
+            };
+            let result = job.run(&cx)?;
+            assert_eq!(fs::read_to_string(result.original)?, fixture);
+            let output = result.translation.outcome.output_path.expect("output");
+            assert_eq!(
+                crate::inspection::inspect_subtitle(&output)?
+                    .document
+                    .segments
+                    .len(),
+                8
+            );
+            e.output = Some(output.strip_prefix(&w.root).expect("relative").into());
+            e.state = JobState::Completed;
+            w.snapshot.queue.running = None;
+            w.save()?;
+            if i == 4 {
+                drop(w);
+                w = Workspace::open(dir.path(), &cx)?;
+                assert!(!w.snapshot.queue.enabled);
+                assert_eq!(w.snapshot.queue.pending.len(), 7);
+                w.snapshot.queue.enabled = true;
+            }
+        }
+        assert!(
+            w.snapshot
+                .episodes
+                .iter()
+                .all(|e| e.state == JobState::Completed)
+        );
+        let report = crate::inspection::inspect_season(&w.root, &w.snapshot.episodes, 1)?;
+        assert_eq!(report.summary.segments, 96);
+        assert_eq!(report.summary.translated, 12);
+        assert_eq!(report.files[1].source_path, "S01E2.srt");
+        Ok(())
+    }
+    #[test]
     fn numbering() {
         for p in ["S01E03.mkv", "1x03.srt", "EP03.srt", "第03集.ass", "E3.srt"] {
             assert_eq!(identify(Path::new(p)).2, "S01E03")

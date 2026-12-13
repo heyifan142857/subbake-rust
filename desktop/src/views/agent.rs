@@ -15,6 +15,7 @@ pub(super) struct Chat {
     sessions: Vec<SessionChoice>,
     input: Entity<Input>,
     attach: bool,
+    mentions: bool,
     profile: Option<String>,
     error: Option<String>,
 }
@@ -29,6 +30,7 @@ impl Chat {
             sessions: vec![],
             input: Input::composer(cx),
             attach: false,
+            mentions: false,
             profile: None,
             error: None,
         }
@@ -178,7 +180,11 @@ impl Workspace {
                     if mentions.contains(&ep.id)
                         && let Some(src) = &ep.source
                     {
-                        text.push_str(&format!("\nEpisode {}: {}", ep.id, src.path().display()));
+                        let path = ep.original.as_deref().unwrap_or_else(|| src.path());
+                        text.push_str(&format!("\nEpisode {}: {}", ep.id, path.display()));
+                        if let Some(output) = &ep.output {
+                            text.push_str(&format!(" (translation: {})", output.display()));
+                        }
                     }
                     if mentions.iter().any(|m| m == "Glossary")
                         && Some(&ep.id) == series.snapshot.current.as_ref()
@@ -211,6 +217,7 @@ impl Workspace {
                     ));
                 }
             }
+            self.chat.mentions = false;
             self.chat.input = Input::composer(cx);
         }
         let cancel = CancellationToken::default();
@@ -539,6 +546,39 @@ impl Workspace {
                     .ok()
             })
             .is_none_or(|s| s.0.backend.id == "mock");
+        if chat.mentions {
+            let mut refs = vec!["Issues".to_owned()];
+            if let Some(w) = &self.series {
+                refs.push("Glossary".into());
+                refs.extend(
+                    w.snapshot
+                        .episodes
+                        .iter()
+                        .filter(|e| e.source.is_some())
+                        .map(|e| e.id.clone()),
+                );
+            }
+            let mut menu = column()
+                .id("mention-list")
+                .max_h(px(142.))
+                .overflow_y_scroll()
+                .gap_1()
+                .px_3();
+            for (i, name) in refs.into_iter().enumerate() {
+                menu = menu.child(
+                    button(t, ("mention", i), format!("@{name}"), true).on_click(cx.listener(
+                        move |v, _, w, cx| {
+                            v.chat
+                                .input
+                                .update(cx, |input, cx| input.add_mention(&name, w, cx));
+                            v.chat.mentions = false;
+                            cx.notify()
+                        },
+                    )),
+                );
+            }
+            panel = panel.child(menu);
+        }
         panel.child(
             column()
                 .m_3()
@@ -568,6 +608,12 @@ impl Workspace {
                 .child(
                     row()
                         .gap_1()
+                        .child(button(t, "mention", "@", true).on_click(cx.listener(
+                            |v, _, _, cx| {
+                                v.chat.mentions = !v.chat.mentions;
+                                cx.notify()
+                            },
+                        )))
                         .child(
                             button(
                                 t,

@@ -37,6 +37,7 @@ impl Workspace {
         } else {
             None
         };
+        let id = self.preview_id;
         self.picking = true;
         let task = cx.background_executor().spawn(async move {
             match pending {
@@ -48,9 +49,14 @@ impl Workspace {
             let result = task.await;
             let _ = this.update(cx, |v, cx| {
                 v.picking = false;
+                if id != v.preview_id {
+                    cx.notify();
+                    return;
+                }
                 match result {
                     Ok(data) => {
                         v.session.reset_status();
+                        v.report = None;
                         v.memory = Some(EditorState {
                             season,
                             data,
