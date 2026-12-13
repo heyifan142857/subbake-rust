@@ -152,3 +152,26 @@ Desktop CI runs Mock translation under Xvfb and nested Weston, verifies the
 output and checks that the source is intact. The Wayland test unsets DISPLAY
 for the client. Check the picker, input methods and drag and drop in a real
 desktop session.
+
+## Native packages
+
+Build on an x86_64 GNU/Linux host with the development dependencies above,
+Python 3.11 or later, binutils and desktop-file-utils. For Debian packages
+install dpkg. For RPM packages install rpm-build on Fedora or rpm on Ubuntu.
+
+```sh
+scripts/package/studio.sh deb
+scripts/package/studio.sh rpm
+```
+
+Omit the argument to build both. The unsigned packages in `target/packages`
+contain Studio, its launcher, scalable icon, license and documentation.
+The CLI and model weights are separate. Build on the oldest distribution
+you intend to support. The script derives the glibc requirement from the
+linked binary. For a compatible local math library, set `STUDIO_LIBM_DIR`
+to a directory containing its linker symlink before building.
+
+Install the matching package with `sudo apt install ./target/packages/subbake-studio_*.deb`
+or `sudo dnf install ./target/packages/subbake-studio-*.rpm` when the directory
+contains only the intended version. Launch SubBake Studio from the application
+menu or run `sbake-gui`. Settings → About shows the installed version.
