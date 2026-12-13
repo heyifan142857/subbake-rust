@@ -3,8 +3,10 @@ use gpui::{ScrollStrategy, uniform_list};
 use subbake_app::inspection::QualitySeverity;
 
 struct SegmentRow<'a> {
-    start: Option<&'a str>,
+    flagged: bool,
     end: Option<&'a str>,
+    start: Option<&'a str>,
+
     left: &'a str,
     right: Option<&'a str>,
 }
@@ -30,7 +32,7 @@ impl Workspace {
                     div()
                         .text_2xl()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child("拖入字幕文件"),
+                        .child("Drop a subtitle file here"),
                 )
                 .child(
                     div()
@@ -38,7 +40,7 @@ impl Workspace {
                         .child("SRT   ·   VTT   ·   ASS / SSA   ·   TTML / DFXP   ·   TXT"),
                 )
                 .child(
-                    primary(t, "choose", "选择文件", self.idle())
+                    primary(t, "choose", "Open file", self.idle())
                         .mt_4()
                         .px_6()
                         .h(px(40.))
@@ -49,48 +51,72 @@ impl Workspace {
         let qa = &doc.input.quality;
         let result_qa = doc.result.as_ref().and_then(|r| r.outcome.quality.as_ref());
         let count = qa.issues.len() + result_qa.map_or(0, |report| report.issues.len());
+        let tab = |id, name: &'static str, kind, n: usize, active| {
+            let color = if active { t.accent } else { t.muted };
+            tool(t, id)
+                .h(px(50.))
+                .rounded_none()
+                .border_b_2()
+                .border_color(if active { t.accent } else { t.bg })
+                .child(icon(kind, color))
+                .child(name)
+                .child(div().text_color(color).child(n.to_string()))
+        };
         let tabs = row()
             .px_5()
-            .gap_3()
-            .h(px(60.))
+            .gap_4()
             .flex_none()
+            .border_b_1()
+            .border_color(t.line)
             .child(
-                button(t, "compare", format!("字幕对照   {}", source.len()), true)
-                    .when(!self.issues, |b| b.bg(t.tint).text_color(t.accent))
-                    .on_click(cx.listener(|v, _, _, cx| {
+                tab("compare", "Subtitles", "cc", source.len(), !self.issues).on_click(
+                    cx.listener(|v, _, _, cx| {
                         v.issues = false;
                         cx.notify();
-                    })),
+                    }),
+                ),
             )
             .child(
-                button(t, "issues", format!("质量检查   {count}"), true)
-                    .when(self.issues, |b| b.bg(t.tint).text_color(t.accent))
-                    .on_click(cx.listener(|v, _, _, cx| {
+                tab("issues", "Issues", "warn", count, self.issues).on_click(cx.listener(
+                    |v, _, _, cx| {
                         v.issues = true;
                         cx.notify();
-                    })),
+                    },
+                )),
             )
             .child(div().flex_1())
-            .child(
-                button(
-                    t,
-                    "collapse",
-                    if self.collapsed {
-                        "展开设置"
-                    } else {
-                        "收起设置"
-                    },
-                    true,
-                )
-                .on_click(cx.listener(|v, _, _, cx| {
-                    v.collapsed = !v.collapsed;
-                    cx.notify();
-                })),
+            .when_some(
+                self.session.config.as_ref().and_then(|c| c.settings().ok()),
+                |el, s| {
+                    let opts = s.translation;
+                    el.child(
+                        tool(t, "summary")
+                            .text_color(t.muted)
+                            .child(div().truncate().child(format!(
+                                "{}  →  {}",
+                                sidebar::language_name(&opts.source_language),
+                                sidebar::language_name(&opts.target_language)
+                            )))
+                            .child(
+                                div()
+                                    .pl_3()
+                                    .text_color(t.text)
+                                    .child(opts.mode.as_str().to_ascii_uppercase()),
+                            )
+                            .child(icon("down", t.muted))
+                            .on_click(cx.listener(|v, _, _, cx| {
+                                v.options = !v.options;
+                                v.menu = None;
+                                v.agent = false;
+                                cx.notify();
+                            })),
+                    )
+                },
             );
         let mut panel = panel.child(tabs);
         if self.issues {
             if count == 0 {
-                return panel.child(div().p_6().text_color(t.accent).child("未发现字幕质量问题"));
+                return panel.child(div().p_6().text_color(t.accent).child("No issues found"));
             }
             return panel.child(
                 uniform_list(
@@ -105,10 +131,10 @@ impl Workspace {
                         range
                             .filter_map(|index| {
                                 let (issue, origin) = if let Some(issue) = issues.get(index) {
-                                    (issue, "原文")
+                                    (issue, "Original")
                                 } else {
                                     let report = doc.result.as_ref()?.outcome.quality.as_ref()?;
-                                    (report.issues.get(index - issues.len())?, "译文")
+                                    (report.issues.get(index - issues.len())?, "Translation")
                                 };
                                 let id = issue.segment_id.clone();
                                 let error = issue.severity == QualitySeverity::Error;
@@ -130,7 +156,7 @@ impl Workspace {
                                                 } else {
                                                     t.warning
                                                 })
-                                                .child(if error { "错误" } else { "警告" }),
+                                                .child(if error { "Error" } else { "Warning" }),
                                         )
                                         .child(format!("{origin} · {id}"))
                                         .child(
@@ -140,7 +166,7 @@ impl Workspace {
                                                 .truncate()
                                                 .child(issue.message.clone()),
                                         )
-                                        .child(div().text_color(t.accent).child("定位 →"))
+                                        .child(div().text_color(t.accent).child("Show →"))
                                         .on_click(cx.listener(move |v, _, _, cx| {
                                             if let Some(ix) =
                                                 v.session.document.as_ref().and_then(|d| {
@@ -169,17 +195,18 @@ impl Workspace {
         panel = panel.child(
             row()
                 .flex_none()
-                .bg(t.raised)
                 .px_5()
                 .gap_4()
-                .h(px(36.))
+                .h(px(44.))
                 .text_color(t.muted)
-                .child(div().w(px(110.)).child("时间码"))
-                .child(div().flex_1().child("原文"))
-                .child(div().flex_1().child("译文")),
+                .child(div().w(px(36.)).child("#"))
+                .child(div().w(px(110.)).child("Time"))
+                .child(div().flex_1().child("Original"))
+                .child(div().flex_1().child("Translation"))
+                .child(div().w(px(18.))),
         );
         if source.is_empty() {
-            return panel.child(div().p_5().child("没有可显示的字幕条目"));
+            return panel.child(div().p_5().child("No subtitles to display"));
         }
         panel = panel.child(
             uniform_list(
@@ -191,9 +218,10 @@ impl Workspace {
                         .filter_map(|ix| {
                             let SegmentRow {
                                 start,
-                                end,
                                 left,
                                 right,
+                                flagged,
+                                ..
                             } = view.segment(ix)?;
                             Some(
                                 row()
@@ -201,42 +229,53 @@ impl Workspace {
                                     .w_full()
                                     .px_5()
                                     .gap_4()
-                                    .h(px(82.))
+                                    .h(px(60.))
+                                    .text_base()
+                                    .line_height(px(22.))
                                     .border_b_1()
                                     .border_color(t.line)
                                     .cursor_pointer()
                                     .hover(move |s| s.bg(t.raised))
                                     .when(view.selected == Some(ix), |el| el.bg(t.tint))
                                     .child(
+                                        div()
+                                            .w(px(36.))
+                                            .text_sm()
+                                            .text_color(t.muted)
+                                            .child((ix + 1).to_string()),
+                                    )
+                                    .child(
                                         column()
                                             .w(px(110.))
+                                            .font_family("monospace")
                                             .text_xs()
                                             .text_color(t.muted)
                                             .gap_1()
-                                            .child(start.map_or_else(
-                                                || format!("# {}", ix + 1),
-                                                str::to_owned,
-                                            ))
-                                            .when_some(end, |el, time| el.child(time.to_owned())),
+                                            .child(start.map_or_else(|| "—".into(), str::to_owned)),
                                     )
                                     .child(
                                         div()
                                             .flex_1()
                                             .min_w_0()
-                                            .line_clamp(3)
+                                            .line_clamp(2)
                                             .child(left.to_owned()),
                                     )
                                     .child(
                                         div()
                                             .flex_1()
                                             .min_w_0()
-                                            .line_clamp(3)
+                                            .line_clamp(2)
                                             .text_color(if right.is_some() {
-                                                t.accent
+                                                t.text
                                             } else {
                                                 t.muted
                                             })
                                             .child(right.unwrap_or("—").to_owned()),
+                                    )
+                                    .child(
+                                        div()
+                                            .w(px(18.))
+                                            .when(flagged, |el| el.child(icon("warn", t.warning))),
                                     )
                                     .on_click(cx.listener(move |v, _, _, cx| {
                                         v.selected = (v.selected != Some(ix)).then_some(ix);
@@ -252,40 +291,48 @@ impl Workspace {
             .min_h_0(),
         );
         if let Some(ix) = self.selected
-            && let Some(SegmentRow { left, right, .. }) = self.segment(ix)
+            && let Some(SegmentRow {
+                left,
+                right,
+                start,
+                end,
+                ..
+            }) = self.segment(ix)
         {
-            panel =
-                panel.child(
-                    column()
-                        .bg(t.panel)
-                        .border_t_1()
-                        .border_color(t.line)
-                        .px_5()
-                        .py_3()
-                        .gap_2()
-                        .child(
-                            row()
-                                .justify_between()
-                                .child(format!("第 {} 条", ix + 1))
-                                .child(button(t, "close-detail", "收起", true).on_click(
-                                    cx.listener(|v, _, _, cx| {
+            panel = panel.child(
+                column()
+                    .bg(t.panel)
+                    .border_t_1()
+                    .border_color(t.line)
+                    .px_5()
+                    .py_3()
+                    .gap_2()
+                    .child(
+                        row()
+                            .justify_between()
+                            .child(format!("Subtitle #{}", ix + 1))
+                            .when_some(start.zip(end), |el, (a, b)| el.child(format!("{a} – {b}")))
+                            .child(
+                                button(t, "close-detail", "Close", true).on_click(cx.listener(
+                                    |v, _, _, cx| {
                                         v.selected = None;
                                         cx.notify();
-                                    }),
+                                    },
                                 )),
-                        )
-                        .child(
-                            column()
-                                .id(("detail", ix))
-                                .gap_2()
-                                .max_h(px(110.))
-                                .overflow_y_scroll()
-                                .child(left.to_owned())
-                                .when_some(right, |el, text| {
-                                    el.child(div().text_color(t.accent).child(text.to_owned()))
-                                }),
-                        ),
-                );
+                            ),
+                    )
+                    .child(
+                        column()
+                            .id(("detail", ix))
+                            .gap_2()
+                            .max_h(px(110.))
+                            .overflow_y_scroll()
+                            .child(left.to_owned())
+                            .when_some(right, |el, text| {
+                                el.child(div().text_color(t.accent).child(text.to_owned()))
+                            }),
+                    ),
+            );
         }
         panel
     }
@@ -309,8 +356,10 @@ impl Workspace {
                 .or_else(|| p.translated.iter().find(|s| s.id == left.id))
         });
         Some(SegmentRow {
-            start: left.start.as_deref(),
+            flagged: doc.flagged.contains(&original.id),
             end: left.end.as_deref(),
+            start: left.start.as_deref(),
+
             left: &left.text,
             right: right.map(|s| s.text.as_str()),
         })

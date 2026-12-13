@@ -15,14 +15,14 @@ enum Page {
 }
 
 const TABS: [(Page, &str); 4] = [
-    (Page::Backends, "模型后端"),
+    (Page::Backends, "Backends"),
     (Page::Profiles, "Profile"),
-    (Page::Preferences, "翻译偏好"),
-    (Page::Test, "连接测试"),
+    (Page::Preferences, "Preferences"),
+    (Page::Test, "Connection test"),
 ];
-const NEW: &str = "＋ 新增";
-const DEFAULTS: &str = "全局默认";
-const INHERIT: &str = "继承配置";
+const NEW: &str = "+ Add new";
+const DEFAULTS: &str = "Global defaults";
+const INHERIT: &str = "Inherit";
 
 enum Control {
     Input(Entity<Input>),
@@ -96,16 +96,16 @@ impl Editor {
         let selected = self.selected.clone();
         if matches!(self.page, Page::Backends | Page::Profiles) {
             if selected == NEW {
-                self.input("名称", "", cx);
+                self.input("Name", "", cx);
             } else {
-                self.fixed("名称", &selected);
+                self.fixed("Name", &selected);
             }
         }
         match self.page {
             Page::Backends => {
                 let b = file.backends.get(&selected).cloned().unwrap_or_default();
-                self.input("后端 ID", b.id.unwrap_or_default(), cx);
-                self.input("模型", b.model.as_deref().unwrap_or_default(), cx);
+                self.input("Backend ID", b.id.unwrap_or_default(), cx);
+                self.input("Model", b.model.as_deref().unwrap_or_default(), cx);
                 let protocols = vec![
                     "openai_chat",
                     "openai_responses",
@@ -122,15 +122,15 @@ impl Editor {
                         "mock"
                     });
                 self.select(
-                    "API 格式",
+                    "API format",
                     current,
                     protocols.into_iter().map(String::from).collect(),
                 );
                 self.input("Base URL", b.base_url.unwrap_or_default(), cx);
                 self.input("Endpoint URL", b.endpoint_url.unwrap_or_default(), cx);
-                self.input("密钥环境变量", b.api_key_env.unwrap_or_default(), cx);
+                self.input("API key variable", b.api_key_env.unwrap_or_default(), cx);
                 if b.api_key.is_some() {
-                    self.fixed("认证", "已配置的密钥保持隐藏，优先于环境变量");
+                    self.fixed("Authentication", "A hidden inline key takes precedence.");
                 }
             }
             Page::Profiles => {
@@ -138,33 +138,33 @@ impl Editor {
                 let mut list = sorted(file.backends.keys());
                 list.insert(0, INHERIT.into());
                 self.select(
-                    "翻译后端",
+                    "Translator",
                     profile.translator.as_deref().unwrap_or(INHERIT),
                     list.clone(),
                 );
                 self.select(
-                    "审校后端",
+                    "Reviewer",
                     profile.reviewer.as_deref().unwrap_or(INHERIT),
                     list,
                 );
                 self.select(
-                    "设为默认",
+                    "Set as default",
                     if file.default_profile.as_ref() == Some(&selected)
                         || (selected == NEW && file.default_profile.is_none())
                     {
-                        "是"
+                        "Yes"
                     } else {
-                        "否"
+                        "No"
                     },
-                    vec!["是".into(), "否".into()],
+                    vec!["Yes".into(), "No".into()],
                 );
             }
             Page::Preferences | Page::Test => match self.resolve(file) {
                 Ok(settings) if self.page == Page::Test => {
-                    self.fixed("翻译后端", &settings.backend.id);
-                    self.fixed("模型", &settings.backend.model);
+                    self.fixed("Translator", &settings.backend.id);
+                    self.fixed("Model", &settings.backend.model);
                     self.fixed(
-                        "API 格式",
+                        "API format",
                         settings
                             .backend
                             .api_format
@@ -174,31 +174,30 @@ impl Editor {
                 }
                 Ok(settings) => {
                     let opts = settings.translation;
-                    self.input("源语言", opts.source_language, cx);
-                    self.input("目标语言", opts.target_language, cx);
+                    self.input("Source language", opts.source_language, cx);
+                    self.input("Target language", opts.target_language, cx);
                     self.select(
-                        "翻译模式",
+                        "Translation mode",
                         opts.mode.as_str(),
                         MODES.iter().map(|(m, _)| m.as_str().to_owned()).collect(),
                     );
-                    self.input("并发请求数", opts.translation_concurrency.to_string(), cx);
-                    for (label, value) in [("使用缓存", opts.use_cache), ("断点续跑", opts.resume)]
-                    {
+                    self.input("Concurrency", opts.translation_concurrency.to_string(), cx);
+                    for (label, value) in [("Use cache", opts.use_cache), ("Resume", opts.resume)] {
                         self.select(
                             label,
-                            if value { "开" } else { "关" },
-                            vec!["开".into(), "关".into()],
+                            if value { "On" } else { "Off" },
+                            vec!["On".into(), "Off".into()],
                         );
                     }
                 }
-                Err(error) => self.fixed("配置错误", &error),
+                Err(error) => self.fixed("Configuration error", &error),
             },
         }
     }
 
     pub fn saved(&mut self, session: &Session, cx: &mut App) {
         if self.selected == NEW {
-            self.selected = self.value("名称", cx);
+            self.selected = self.value("Name", cx);
         }
         self.refresh(session, cx);
     }
@@ -232,42 +231,43 @@ impl Editor {
             let value = get(key);
             (!value.is_empty() && value != INHERIT).then_some(value)
         };
-        let name = get("名称");
+        let name = get("Name");
         if self.selected == NEW && (name.is_empty() || self.entries.contains(&name)) {
-            return Err("名称不能为空或重复".into());
+            return Err("Enter a unique name".into());
         }
         Ok(match self.page {
             Page::Backends => SettingsEdit::Backend(BackendEdit {
                 name,
-                id: get("后端 ID"),
-                model: get("模型"),
-                api_format: if get("API 格式") == "mock" {
+                id: get("Backend ID"),
+                model: get("Model"),
+                api_format: if get("API format") == "mock" {
                     None
                 } else {
-                    Some(ApiFormat::parse(&get("API 格式")).map_err(|e| e.to_string())?)
+                    Some(ApiFormat::parse(&get("API format")).map_err(|e| e.to_string())?)
                 },
                 base_url: optional("Base URL"),
                 endpoint_url: optional("Endpoint URL"),
-                api_key_env: optional("密钥环境变量"),
+                api_key_env: optional("API key variable"),
             }),
             Page::Profiles => SettingsEdit::Profile(ProfileEdit {
                 name,
-                translator: optional("翻译后端"),
-                reviewer: optional("审校后端"),
-                make_default: get("设为默认") == "是",
+                translator: optional("Translator"),
+                reviewer: optional("Reviewer"),
+                make_default: get("Set as default") == "Yes",
             }),
             Page::Preferences => SettingsEdit::Preferences(Preferences {
                 profile: (self.selected != DEFAULTS).then(|| self.selected.clone()),
-                source: get("源语言"),
-                target: get("目标语言"),
-                mode: TranslationMode::parse(&get("翻译模式")).map_err(|e| e.to_string())?,
-                concurrency: get("并发请求数")
+                source: get("Source language"),
+                target: get("Target language"),
+                mode: TranslationMode::parse(&get("Translation mode"))
+                    .map_err(|e| e.to_string())?,
+                concurrency: get("Concurrency")
                     .parse()
-                    .map_err(|_| "并发请求数应为正整数")?,
-                cache: get("使用缓存") == "开",
-                resume: get("断点续跑") == "开",
+                    .map_err(|_| "Concurrency must be a positive integer")?,
+                cache: get("Use cache") == "On",
+                resume: get("Resume") == "On",
             }),
-            Page::Test => return Err("连接测试不会写入配置".into()),
+            Page::Test => return Err("Connection tests do not save settings".into()),
         })
     }
 }
@@ -306,7 +306,7 @@ impl Workspace {
             return panel
                 .p_6()
                 .child(
-                    button(t, "reload", "重新读取配置", idle).on_click(cx.listener(
+                    button(t, "reload", "Reload settings", idle).on_click(cx.listener(
                         |v, _, _, cx| {
                             v.editor = None;
                             v.run(Command::Load, cx);
@@ -327,7 +327,7 @@ impl Workspace {
                     .p_2()
                     .text_lg()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("设置"),
+                    .child("Settings"),
             )
             .children(TABS.map(|(page, label)| {
                 button(t, label, label, idle)
@@ -348,10 +348,12 @@ impl Workspace {
             }));
         let testing = editor.page == Page::Test;
         let hint = match editor.page {
-            Page::Backends => "只填写密钥的环境变量名。修改环境变量后请重启应用。",
-            Page::Profiles => "选择已保存的后端。继承配置会移除对应的后端引用。",
-            Page::Preferences => "语言可填写名称或语言代码，例如 Auto、zh-Hans、en、ja。",
-            Page::Test => "测试已保存的翻译后端。真实服务会收到一次最小请求，可能产生费用。",
+            Page::Backends => {
+                "Enter the environment variable name only. Restart after changing its value."
+            }
+            Page::Profiles => "Choose a saved backend. Inherit removes the override.",
+            Page::Preferences => "Use a language name or code, such as Auto, zh-Hans, en or ja.",
+            Page::Test => "Test the saved translator. A small request may incur charges.",
         };
         let mut form = column()
             .id("form")
@@ -421,9 +423,9 @@ impl Workspace {
                                 t,
                                 "submit",
                                 if testing {
-                                    "测试连接"
+                                    "Test connection"
                                 } else {
-                                    "保存设置"
+                                    "Save settings"
                                 },
                                 idle,
                             )

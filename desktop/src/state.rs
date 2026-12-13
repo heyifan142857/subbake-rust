@@ -39,13 +39,14 @@ impl Configuration {
 }
 
 pub const MODES: [(TranslationMode, &str); 3] = [
-    (TranslationMode::Economy, "经济"),
-    (TranslationMode::Turbo, "快速"),
-    (TranslationMode::Cinema, "影院"),
+    (TranslationMode::Economy, "Economy"),
+    (TranslationMode::Turbo, "Turbo"),
+    (TranslationMode::Cinema, "Cinema"),
 ];
 
 pub struct Document {
     pub input: SubtitleInspection,
+    pub flagged: std::collections::HashSet<String>,
     pub destination: Option<PathBuf>,
     pub result: Option<TranslationResult>,
 }
@@ -70,7 +71,7 @@ impl Document {
             .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
         {
             return Err(AppError::invalid_input(format!(
-                "请保留 .{} 扩展名",
+                "Keep the .{} extension",
                 path.extension().unwrap_or_default().to_string_lossy()
             )));
         }

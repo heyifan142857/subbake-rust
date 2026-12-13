@@ -1,4 +1,6 @@
+mod agent;
 mod preview;
+use crate::components::{icon, tool};
 mod settings;
 mod sidebar;
 
@@ -28,7 +30,9 @@ pub struct Workspace {
     scroll: UniformListScrollHandle,
     menu: Option<&'static str>,
     editor: Option<Editor>,
-    collapsed: bool,
+    options: bool,
+    agent: bool,
+    review: bool,
 }
 
 impl Workspace {
@@ -50,7 +54,9 @@ impl Workspace {
                 scroll: UniformListScrollHandle::new(),
                 menu: None,
                 editor: None,
-                collapsed: false,
+                options: false,
+                agent: false,
+                review: false,
             };
             view.run(Command::Load, cx);
             view
@@ -80,6 +86,7 @@ impl Workspace {
             return;
         }
         self.menu = None;
+        self.options = false;
         self.session.reset_status();
         self.next_id += 1;
         let id = self.next_id;
@@ -114,7 +121,7 @@ impl Workspace {
                     match update {
                         Some(Update::Finished(Ok(outcome))) => view.finish(outcome, loading, cx),
                         Some(Update::Finished(Err(e))) if e.is_cancelled() => {
-                            view.session.message = Some("任务已取消".into())
+                            view.session.message = Some("Task cancelled".into())
                         }
                         Some(Update::Finished(Err(e))) if loading => {
                             view.session.config_error = Some(tasks::message(&e))
@@ -122,7 +129,10 @@ impl Workspace {
                         Some(Update::Finished(Err(e))) => {
                             view.session.error = Some(tasks::message(&e))
                         }
-                        _ => view.session.error = Some("后台任务意外退出，请重试".into()),
+                        _ => {
+                            view.session.error =
+                                Some("Worker stopped unexpectedly. Try again.".into())
+                        }
                     }
                     if let Some(path) = view.startup.take() {
                         view.run(Command::Open(path), cx);
@@ -149,7 +159,7 @@ impl Workspace {
                 session.config = Some(*config);
                 session.config_error = None;
                 if !loading {
-                    session.message = Some("设置已保存".into());
+                    session.message = Some("Settings saved".into());
                     if let Some(editor) = &mut self.editor {
                         editor.saved(session, cx);
                     }
@@ -160,13 +170,21 @@ impl Workspace {
             Outcome::Translated(result) => {
                 let outcome = &result.outcome;
                 session.message = Some(match &outcome.output_path {
-                    Some(path) => format!("已保存到 {}", path.display()),
+                    Some(path) => format!("Saved to {}", path.display()),
                     None => format!(
-                        "试运行完成，计划 {} 批，未写入字幕",
+                        "Dry run complete · {} batches planned · No file written",
                         outcome.result.planned_batches.len()
                     ),
                 });
                 if let Some(document) = &mut session.document {
+                    document.flagged = document
+                        .input
+                        .quality
+                        .issues
+                        .iter()
+                        .chain(result.outcome.quality.iter().flat_map(|q| &q.issues))
+                        .map(|i| i.segment_id.clone())
+                        .collect();
                     document.result = Some(*result);
                     self.issues = false;
                     self.selected = None;
@@ -208,7 +226,7 @@ impl Workspace {
                 files: true,
                 directories: false,
                 multiple: false,
-                prompt: Some("打开字幕".into()),
+                prompt: Some("Open subtitles".into()),
             });
             async move {
                 picker
@@ -235,7 +253,7 @@ impl Workspace {
                     }
                     Ok(Some(path)) => view.run(Command::Open(path), cx),
                     Ok(None) => {}
-                    Err(error) => view.session.error = Some(format!("无法选择文件。{error}")),
+                    Err(error) => view.session.error = Some(format!("File picker failed. {error}")),
                 }
                 cx.notify();
             });
@@ -250,7 +268,7 @@ impl Workspace {
             .px_5()
             .py_2()
             .gap_3()
-            .min_h(px(46.))
+            .min_h(px(74.))
             .flex_none()
             .border_t_1()
             .border_color(t.line)
@@ -258,30 +276,61 @@ impl Workspace {
             .text_sm();
         if let Some(active) = &self.active {
             let label = if active.cancelling {
-                "正在取消…"
+                "Cancelling…"
             } else {
                 active.label
             };
-            bar = bar.child(label);
-            if let Some(p) = &active.progress {
-                bar = bar.child(p.stage.clone());
-                if let Some(total) = p.total.filter(|total| *total > 0) {
-                    let ratio = (p.current as f32 / total as f32).min(1.);
-                    bar = bar
-                        .child(
-                            div().flex_1().h(px(5.)).bg(t.raised).rounded_full().child(
-                                div()
-                                    .w(relative(ratio))
-                                    .h_full()
-                                    .rounded_full()
-                                    .bg(t.accent),
-                            ),
-                        )
-                        .child(format!("{} / {total}", p.current));
+            let progress = active.progress.as_ref();
+            let counts = progress.and_then(|p| {
+                if let Some(detail) = &p.translation
+                    && detail.segments_total > 0
+                {
+                    return Some((
+                        detail.segments_completed,
+                        detail.segments_total,
+                        "subtitles".into(),
+                    ));
                 }
-            }
+                p.total
+                    .filter(|n| *n > 0)
+                    .map(|n| (p.current, n, format!("{:?}", p.unit).to_lowercase()))
+            });
+            let detail = counts
+                .as_ref()
+                .map(|(done, total, unit)| format!("{done} of {total} {unit}"))
+                .or_else(|| progress.map(|p| p.stage.replace('_', " ")))
+                .unwrap_or_else(|| "Preparing…".into());
+            bar = bar.child(
+                column()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_color(t.text)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(label),
+                    )
+                    .child(div().text_xs().child(detail)),
+            );
+            let ratio = counts.map(|(done, total, _)| (done as f32 / total as f32).min(1.));
+            bar = bar
+                .child(
+                    div().flex_1().h(px(7.)).rounded_full().bg(t.line).child(
+                        div()
+                            .h_full()
+                            .rounded_full()
+                            .bg(t.accent)
+                            .w(relative(ratio.unwrap_or(0.))),
+                    ),
+                )
+                .when_some(ratio, |bar, r| {
+                    bar.child(
+                        div()
+                            .text_color(t.accent)
+                            .child(format!("{:.0}%", r * 100.)),
+                    )
+                });
             return bar.justify_between().child(
-                button(t, "cancel", "取消", !active.cancelling).on_click(cx.listener(
+                button(t, "cancel", "Cancel", !active.cancelling).on_click(cx.listener(
                     |view, _, _, cx| {
                         if let Some(active) = &mut view.active {
                             active.cancel();
@@ -302,16 +351,16 @@ impl Workspace {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .child(format!("文件已存在，确认覆盖 {}？", path.display())),
+                        .child(format!("Replace existing file {}?", path.display())),
                 )
-                .child(button(t, "decline", "取消", true).on_click(cx.listener(
+                .child(button(t, "decline", "Cancel", true).on_click(cx.listener(
                     |view, _, _, cx| {
                         view.session.pending = None;
                         cx.notify();
                     },
                 )))
                 .child(
-                    button(t, "confirm", "确认覆盖", true)
+                    button(t, "confirm", "Replace", true)
                         .text_color(t.danger)
                         .on_click(cx.listener(|view, _, _, cx| {
                             if let Some(mut request) = view.session.pending.take() {
@@ -328,7 +377,7 @@ impl Workspace {
         } else if let Some(doc) = &s.document {
             (t.muted, doc.input.document.path.display().to_string())
         } else {
-            (t.muted, "打开字幕后自动进行本地质检".into())
+            (t.muted, "Open a file to check subtitles offline".into())
         };
         bar = bar
             .child(div().size(px(7.)).rounded_full().bg(color))
@@ -349,28 +398,185 @@ impl Workspace {
             .and_then(|r| r.outcome.output_path.clone())
         {
             bar = bar.child(
-                button(t, "reveal", "定位文件", true)
+                button(t, "reveal", "Show in folder", true)
                     .on_click(move |_, _, cx| cx.reveal_path(&path)),
             );
         }
+        if self.editor.is_none() && s.document.is_some() {
+            bar = bar
+                .child(
+                    tool(t, "options")
+                        .child(icon("opts", t.muted))
+                        .child("Options")
+                        .when(self.options, |b| b.bg(t.tint))
+                        .on_click(cx.listener(|v, _, _, cx| {
+                            v.options = !v.options;
+                            v.agent = false;
+                            v.menu = None;
+                            cx.notify();
+                        })),
+                )
+                .child(self.translate_button(cx));
+        }
         bar
+    }
+    fn toggle_agent(&mut self, cx: &mut Context<Self>) {
+        if self.editor.is_none() {
+            self.agent = !self.agent;
+            self.options = false;
+            self.menu = None;
+            cx.notify();
+        }
     }
 }
 
 impl Render for Workspace {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme;
         let idle = self.idle();
         let editing = self.editor.is_some();
-        column()
+        let drawer = window.viewport_size().width < px(1150.);
+        let drawer_height = window.viewport_size().height - px(74.);
+        let agent = self.agent && !editing;
+        let options = self.options && !editing && self.session.document.is_some();
+        let workspace = column()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .bg(t.panel)
+            .text_color(t.text)
+            .text_sm()
+            .bg(t.panel)
+            .text_color(t.text)
+            .text_sm()
+            .child(
+                row()
+                    .h(px(56.))
+                    .flex_none()
+                    .px_5()
+                    .gap_3()
+                    .child(
+                        column()
+                            .justify_center()
+                            .gap_1()
+                            .px(px(6.))
+                            .size(px(30.))
+                            .rounded_lg()
+                            .bg(t.accent)
+                            .children(
+                                [18., 12., 7.]
+                                    .map(|w| div().w(px(w)).h(px(2.5)).rounded_full().bg(t.bg)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_lg()
+                            .font_weight(FontWeight::BOLD)
+                            .child("SubBake"),
+                    )
+                    .when_some(self.session.document.as_ref(), |el, _| {
+                        el.child(div().text_color(t.muted).child("/"))
+                            .child(icon("file", t.muted))
+                    })
+                    .child(
+                        div().flex_1().min_w_0().truncate().child(
+                            self.session
+                                .document
+                                .as_ref()
+                                .and_then(|d| d.input.document.path.file_name())
+                                .map(|n| n.to_string_lossy().into_owned())
+                                .unwrap_or_default(),
+                        ),
+                    )
+                    .when(!editing, |el| {
+                        el.child(
+                            tool(t, "open")
+                                .child(icon("folder", t.text))
+                                .child("Open")
+                                .when(idle, |b| {
+                                    b.on_click(cx.listener(|v, _, _, cx| v.pick(false, cx)))
+                                }),
+                        )
+                        .child(div().w(px(1.)).h(px(22.)).bg(t.line))
+                        .child(
+                            tool(t, "agent")
+                                .when(agent, |b| b.bg(t.tint).text_color(t.accent))
+                                .child(icon("star", t.accent))
+                                .child("Agent")
+                                .child(div().text_xs().text_color(t.muted).child("Ctrl J"))
+                                .on_click(cx.listener(|v, _, _, cx| v.toggle_agent(cx))),
+                        )
+                    })
+                    .when(editing, |el| {
+                        el.child(
+                            button(
+                                t,
+                                "theme",
+                                if t.dark { "Light theme" } else { "Dark theme" },
+                                true,
+                            )
+                            .on_click(cx.listener(|v, _, _, cx| {
+                                v.theme = Theme::new(!v.theme.dark);
+                                cx.notify();
+                            })),
+                        )
+                    })
+                    .child(
+                        tool(t, "settings")
+                            .child(icon("gear", t.muted))
+                            .when(editing, |b| b.child("Back to workspace"))
+                            .on_click(cx.listener(|view, _, window, cx| {
+                                if !view.idle() {
+                                    return;
+                                }
+                                view.menu = None;
+                                view.session.reset_status();
+                                view.focus.focus(window, cx);
+                                view.editor = if view.editor.is_some() {
+                                    None
+                                } else {
+                                    Some(Editor::new(&view.session, cx))
+                                };
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .child(if let Some(editor) = &self.editor {
+                self.settings_panel(editor, cx)
+            } else {
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .relative()
+                    .child(self.preview_panel(cx))
+                    .when(options, |el| {
+                        el.child(
+                            div()
+                                .absolute()
+                                .right_0()
+                                .top_0()
+                                .bottom_0()
+                                .flex()
+                                .occlude()
+                                .child(self.sidebar(cx)),
+                        )
+                    })
+            })
+            .child(self.footer(cx));
+        div()
+            .flex()
             .size_full()
+            .relative()
             .bg(t.panel)
             .text_color(t.text)
             .text_sm()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, _, cx| {
                 let key = &event.keystroke;
-                if key.key == "o" && (key.modifiers.control || key.modifiers.platform) {
+                if key.key == "j" && (key.modifiers.control || key.modifiers.platform) {
+                    view.toggle_agent(cx);
+                } else if key.key == "o" && (key.modifiers.control || key.modifiers.platform) {
                     view.pick(false, cx);
                 } else if key.key == "enter" && (key.modifiers.control || key.modifiers.platform) {
                     view.translate(cx);
@@ -379,6 +585,7 @@ impl Render for Workspace {
                         active.cancel();
                     }
                     view.menu = None;
+                    view.options = false;
                     view.session.pending = None;
                     view.selected = None;
                     cx.notify();
@@ -391,103 +598,15 @@ impl Render for Workspace {
                 if let [path] = drop.paths() {
                     view.run(Command::Open(path.clone()), cx);
                 } else {
-                    view.session.error = Some("请一次拖入一个字幕文件".into());
+                    view.session.error = Some("Drop one subtitle file at a time".into());
                     cx.notify();
                 }
             }))
-            .child(
-                row()
-                    .h(px(64.))
-                    .flex_none()
-                    .px_5()
-                    .gap_3()
-                    .border_b_1()
-                    .border_color(t.line)
-                    .child(
-                        column()
-                            .items_center()
-                            .justify_center()
-                            .gap_1()
-                            .size(px(32.))
-                            .bg(t.accent)
-                            .rounded_lg()
-                            .child(div().w(px(20.)).h(px(3.)).rounded_full().bg(t.bg))
-                            .child(div().w(px(13.)).h(px(3.)).rounded_full().bg(t.bg)),
-                    )
-                    .child(
-                        div()
-                            .text_xl()
-                            .font_weight(FontWeight::BOLD)
-                            .child("SubBake"),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .pl_4()
-                            .text_color(t.muted)
-                            .truncate()
-                            .when_some(self.session.document.as_ref(), |el, d| {
-                                el.child(
-                                    d.input
-                                        .document
-                                        .path
-                                        .file_name()
-                                        .unwrap_or_default()
-                                        .to_string_lossy()
-                                        .into_owned(),
-                                )
-                            }),
-                    )
-                    .when(!editing, |el| {
-                        el.child(
-                            button(t, "open", "打开字幕", idle)
-                                .on_click(cx.listener(|view, _, _, cx| view.pick(false, cx))),
-                        )
-                    })
-                    .child(
-                        button(t, "theme", if t.dark { "浅色" } else { "深色" }, true).on_click(
-                            cx.listener(|view, _, _, cx| {
-                                view.theme = Theme::new(!view.theme.dark);
-                                cx.notify();
-                            }),
-                        ),
-                    )
-                    .child(
-                        button(
-                            t,
-                            "settings",
-                            if editing { "返回工作台" } else { "设置" },
-                            idle,
-                        )
-                        .on_click(cx.listener(|view, _, window, cx| {
-                            if !view.idle() {
-                                return;
-                            }
-                            view.menu = None;
-                            view.session.reset_status();
-                            view.focus.focus(window, cx);
-                            view.editor = if view.editor.is_some() {
-                                None
-                            } else {
-                                Some(Editor::new(&view.session, cx))
-                            };
-                            cx.notify();
-                        })),
-                    ),
-            )
-            .child(if let Some(editor) = &self.editor {
-                self.settings_panel(editor, cx)
-            } else {
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_h_0()
-                    .child(self.preview_panel(cx))
-                    .when(self.session.document.is_some() && !self.collapsed, |el| {
-                        el.child(self.sidebar(cx))
-                    })
+            .child(workspace)
+            .when(agent, |el| {
+                el.child(self.agent_panel(cx).when(drawer, |p| {
+                    p.absolute().right_0().top_0().h(drawer_height).occlude()
+                }))
             })
-            .child(self.footer(cx))
     }
 }

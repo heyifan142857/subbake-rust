@@ -97,7 +97,9 @@ pub fn save(path: &Path, edit: SettingsEdit) -> AppResult<ConfigFile> {
                 || b.model.trim().is_empty()
                 || (b.id != "mock" && b.api_format.is_none())
             {
-                return Err(AppError::invalid_input("请填写后端 ID、模型和 API 格式"));
+                return Err(AppError::invalid_input(
+                    "Enter a backend ID, model and API format",
+                ));
             }
             if [&b.base_url, &b.endpoint_url]
                 .into_iter()
@@ -105,7 +107,7 @@ pub fn save(path: &Path, edit: SettingsEdit) -> AppResult<ConfigFile> {
                 .any(|url| !validate_backend_url(url))
             {
                 return Err(AppError::invalid_input(
-                    "请填写有效的 HTTP 或 HTTPS 服务地址，地址中不能包含认证信息",
+                    "Use an HTTP or HTTPS service URL without credentials",
                 ));
             }
             if b.api_key_env.as_ref().is_some_and(|name| {
@@ -113,7 +115,9 @@ pub fn save(path: &Path, edit: SettingsEdit) -> AppResult<ConfigFile> {
                     || name.starts_with(|c: char| c.is_ascii_digit())
                     || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
             }) {
-                return Err(AppError::invalid_input("请填写 API 密钥的环境变量名"));
+                return Err(AppError::invalid_input(
+                    "Enter the API key environment variable name",
+                ));
             }
             (
                 ConfigSection::Backend(b.name),
@@ -147,7 +151,7 @@ pub fn save(path: &Path, edit: SettingsEdit) -> AppResult<ConfigFile> {
                     .map_err(|e| AppError::invalid_input(e.to_string()))
             };
             let count = i64::try_from(p.concurrency)
-                .map_err(|_| AppError::invalid_input("无效的并发数"))?;
+                .map_err(|_| AppError::invalid_input("Invalid concurrency"))?;
             (
                 p.profile
                     .map_or(ConfigSection::Defaults, ConfigSection::Profile),

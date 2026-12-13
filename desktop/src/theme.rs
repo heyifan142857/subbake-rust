@@ -20,14 +20,14 @@ impl Theme {
         let color = |night, day| rgb(if dark { night } else { day }).into();
         Self {
             dark,
-            bg: color(0x12161b, 0xf6f8fa),
-            panel: color(0x1a1f26, 0xffffff),
-            raised: color(0x242a33, 0xf0f4f7),
-            line: color(0x303944, 0xdce3e9),
-            text: color(0xedf1f5, 0x16222c),
-            muted: color(0x9ba9b9, 0x586777),
-            accent: color(0x6cdebd, 0x00725c),
-            tint: color(0x1c3935, 0xdaf4eb),
+            bg: color(0x151719, 0xf6f8fa),
+            panel: color(0x1c1f22, 0xffffff),
+            raised: color(0x292e33, 0xf0f4f7),
+            line: color(0x303438, 0xdce3e9),
+            text: color(0xe9ecee, 0x16222c),
+            muted: color(0xa0a8b0, 0x586777),
+            accent: color(0x71e1c2, 0x00725c),
+            tint: color(0x1d3330, 0xdaf4eb),
             danger: color(0xff918a, 0xad382e),
             warning: color(0xefbc72, 0x995110),
         }

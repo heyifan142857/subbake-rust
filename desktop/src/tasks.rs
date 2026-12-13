@@ -30,11 +30,11 @@ pub enum Outcome {
 impl Command {
     fn label(&self) -> &'static str {
         match self {
-            Self::Load => "正在读取配置",
-            Self::Open(_) => "正在读取并检查字幕",
-            Self::Translate(_) => "正在翻译",
-            Self::Save(..) => "正在保存配置",
-            Self::Test(_) => "正在测试连接",
+            Self::Load => "Loading settings",
+            Self::Open(_) => "Checking subtitles",
+            Self::Translate(_) => "Translating",
+            Self::Save(..) => "Saving settings",
+            Self::Test(_) => "Testing connection",
         }
     }
 
@@ -53,12 +53,18 @@ impl Command {
             Self::Open(path) => {
                 if !is_supported_subtitle_path(&path) || !path.is_file() {
                     return Err(AppError::invalid_input(
-                        "请选择单个 SRT、VTT、ASS、SSA、TTML、DFXP 或 TXT 文件",
+                        "Select one SRT, VTT, ASS, SSA, TTML, DFXP or TXT file",
                     ));
                 }
                 let input = inspect_subtitle(&path)?;
                 cx.cancellation.check()?;
                 Ok(Outcome::Opened(Box::new(Document {
+                    flagged: input
+                        .quality
+                        .issues
+                        .iter()
+                        .map(|i| i.segment_id.clone())
+                        .collect(),
                     input,
                     destination: None,
                     result: None,
@@ -70,7 +76,9 @@ impl Command {
                     && path.try_exists()?
                 {
                     if path.canonicalize()? == request.input_path.canonicalize()? {
-                        return Err(AppError::invalid_input("输出文件不能是原始字幕"));
+                        return Err(AppError::invalid_input(
+                            "Choose an output other than the original file",
+                        ));
                     }
                     if !request.overwrite {
                         return Ok(Outcome::Confirm(request));
@@ -90,7 +98,7 @@ impl Command {
                     cx,
                 )?;
                 Ok(Outcome::Connected(format!(
-                    "连接成功 · {} / {}",
+                    "Connected · {} / {}",
                     outcome.provider, outcome.model
                 )))
             }
@@ -162,15 +170,19 @@ pub fn message(error: &AppError) -> String {
     // Raw TOML diagnostics and remote response bodies can contain credentials.
     match error {
         AppError::ConfigurationFile { path, .. } => {
-            format!("配置文件有误，请检查 {}", path.display())
+            format!("Invalid configuration. Check {}", path.display())
         }
-        AppError::Authentication { .. } => "认证失败，请检查 API 密钥环境变量".into(),
+        AppError::Authentication { .. } => {
+            "Authentication failed. Check the API key environment variable.".into()
+        }
         AppError::ServiceRejected { status, .. } => {
-            format!("服务拒绝请求 · HTTP {}", status.unwrap_or_default())
+            format!("Request rejected · HTTP {}", status.unwrap_or_default())
         }
-        AppError::Transport { .. } => "连接失败，请检查服务地址和网络".into(),
-        AppError::Timeout { .. } => "请求超时".into(),
-        AppError::RateLimited { .. } => "服务限流，请稍后再试".into(),
+        AppError::Transport { .. } => {
+            "Connection failed. Check the service URL and network.".into()
+        }
+        AppError::Timeout { .. } => "Request timed out".into(),
+        AppError::RateLimited { .. } => "Rate limited. Try again later.".into(),
         _ => error.to_string(),
     }
 }

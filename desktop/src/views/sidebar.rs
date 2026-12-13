@@ -6,20 +6,20 @@ const LANGUAGES: &[&str] = &[
     "pl", "tr", "uk", "vi", "th", "id",
 ];
 
-fn language_name(tag: &str) -> &str {
+pub(super) fn language_name(tag: &str) -> &str {
     match tag {
-        "Auto" => "自动检测",
-        "zh-Hans" => "简体中文",
-        "zh-Hant" => "繁体中文",
-        "en" => "英语",
-        "ja" => "日语",
-        "ko" => "韩语",
-        "de" => "德语",
-        "es" => "西班牙语",
-        "fr" => "法语",
-        "ru" => "俄语",
-        "it" => "意大利语",
-        "pt" => "葡萄牙语",
+        "Auto" => "Auto detect",
+        "zh-Hans" => "Simplified Chinese",
+        "zh-Hant" => "Traditional Chinese",
+        "en" => "English",
+        "ja" => "Japanese",
+        "ko" => "Korean",
+        "de" => "German",
+        "es" => "Spanish",
+        "fr" => "French",
+        "ru" => "Russian",
+        "it" => "Italian",
+        "pt" => "Portuguese",
         _ => tag,
     }
 }
@@ -118,19 +118,20 @@ impl Workspace {
     pub(super) fn sidebar(&self, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let panel = column()
-            .w(px(284.))
+            .w(px(336.))
+            .bg(t.panel)
             .flex_none()
             .border_l_1()
             .border_color(t.line);
         let Some(config) = &self.session.config else {
-            return panel.p_5().gap_4().child("无法加载翻译配置").child(
-                button(t, "retry", "重新读取配置", self.idle())
+            return panel.p_5().gap_4().child("Could not load settings").child(
+                button(t, "retry", "Reload settings", self.idle())
                     .on_click(cx.listener(|v, _, _, cx| v.run(Command::Load, cx))),
             );
         };
         let mut profiles: Vec<_> = config.file.profiles.keys().cloned().collect();
         profiles.sort();
-        const DEFAULT: &str = "默认配置";
+        const DEFAULT: &str = "Default";
         if config.file.default_profile.is_none() && !profiles.is_empty() {
             profiles.insert(0, DEFAULT.to_owned());
         }
@@ -146,7 +147,7 @@ impl Workspace {
                 div()
                     .text_lg()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("翻译设置"),
+                    .child("Translation options"),
             )
             .child(div().text_color(t.muted).child("Profile"))
             .child(self.choice(
@@ -168,7 +169,7 @@ impl Workspace {
         let opts = &settings.translation;
         let mock = settings.backend.id.eq_ignore_ascii_case("mock");
         let label = if mock {
-            "Mock · 模拟翻译".into()
+            "Mock · Simulated translation".into()
         } else {
             format!("{} / {}", settings.backend.id, settings.backend.model)
         };
@@ -180,8 +181,8 @@ impl Workspace {
                 .child(label),
         );
         for (id, name, current) in [
-            ("source", "源语言", &opts.source_language),
-            ("target", "目标语言", &opts.target_language),
+            ("source", "Source language", &opts.source_language),
+            ("target", "Target language", &opts.target_language),
         ] {
             let mut langs: Vec<String> = LANGUAGES.iter().map(|s| s.to_string()).collect();
             if id == "source" {
@@ -204,7 +205,7 @@ impl Workspace {
                 }));
         }
         fields = fields
-            .child(div().text_color(t.muted).child("翻译模式"))
+            .child(div().text_color(t.muted).child("Translation mode"))
             .child(row().gap_1().children(MODES.map(|(mode, label)| {
                 button(t, mode.as_str(), label, self.idle())
                     .flex_1()
@@ -222,9 +223,9 @@ impl Workspace {
                 t,
                 "bilingual",
                 if bilingual {
-                    "双语输出　开"
+                    "Bilingual output · On"
                 } else {
-                    "双语输出　关"
+                    "Bilingual output · Off"
                 },
                 self.idle(),
             )
@@ -243,9 +244,9 @@ impl Workspace {
                     row()
                         .justify_between()
                         .text_color(t.muted)
-                        .child("输出文件")
+                        .child("Output file")
                         .child(
-                            button(t, "destination", "更改", self.idle())
+                            button(t, "destination", "Change", self.idle())
                                 .on_click(cx.listener(|v, _, _, cx| v.pick(true, cx))),
                         ),
                 )
@@ -256,29 +257,23 @@ impl Workspace {
                         .child(target.display().to_string()),
                 );
         }
+        panel.child(fields)
+    }
+
+    pub(super) fn translate_button(&self, cx: &Context<Self>) -> impl IntoElement {
         let ready = self.can_translate();
-        panel.child(fields).child(
-            column().p_4().border_t_1().border_color(t.line).child(
-                primary(
-                    t,
-                    "translate",
-                    if opts.dry_run {
-                        "试运行"
-                    } else if mock {
-                        "开始模拟翻译"
-                    } else {
-                        "开始翻译"
-                    },
-                    ready,
-                )
-                .h(px(42.))
-                .when(ready, |el| {
-                    el.on_click(cx.listener(|v, _, _, cx| {
-                        v.translate(cx);
-                    }))
-                }),
-            ),
-        )
+        let settings = self.session.config.as_ref().and_then(|c| c.settings().ok());
+        let label = match settings.as_ref() {
+            Some(s) if s.translation.dry_run => "Dry run",
+            Some(s) if s.backend.id.eq_ignore_ascii_case("mock") => "Mock translate",
+            _ => "Translate",
+        };
+        primary(self.theme, "translate", label, ready && settings.is_some())
+            .h(px(40.))
+            .px_5()
+            .when(ready && settings.is_some(), |el| {
+                el.on_click(cx.listener(|v, _, _, cx| v.translate(cx)))
+            })
     }
 
     fn can_translate(&self) -> bool {
