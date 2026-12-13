@@ -49,3 +49,12 @@ matched all sixteen input sentences in order. CPU inference took 33.4 s.
 The final SRT contained 19 cues and QA reported zero errors and 16 warnings.
 Some short words still form separate cues. This test covers one synthetic
 English track, with no music, crosstalk or speaker changes.
+
+### Silence-aware regression
+
+The v6 worker splits sustained near-silence before forced alignment and
+preserves absolute offsets. The segmenter also recognizes sentence endings
+with trailing spaces. On the same 96 s English waveform, Qwen 0.6B on CPU
+returned 32 sentence cues for the 16 announcements in 26.2 s, with zero
+fallbacks, QA errors or warnings. Music and overlapping dialogue still
+need separate evaluation.

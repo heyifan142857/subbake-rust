@@ -233,7 +233,9 @@ impl Workspace {
         ep.original = path.strip_prefix(&s.root).ok().map(PathBuf::from);
         ep.state = JobState::Completed;
         if a.current == a.queue.running {
-            if let Some(d) = &mut self.session.document {
+            if ep.revision == 0
+                && let Some(d) = &mut self.session.document
+            {
                 d.result = Some(result)
             } else {
                 self.preview_episode(cx)
@@ -426,6 +428,23 @@ impl Workspace {
                 }
             }
             if current {
+                if ep.state == JobState::Completed && self.idle() && !a.queue.enabled {
+                    let label = if matches!(ep.source, Some(EpisodeSource::Audio(..))) {
+                        "Re-transcribe + translate"
+                    } else {
+                        "Create new revision"
+                    };
+                    list=list.child(button(t,"revision",label,true).on_click(cx.listener(|v,_,_,cx|{
+                        if !v.idle(){return}
+                        if let Some(s)=&mut v.series && let Some(e)=s.snapshot.episodes.iter_mut().find(|e|Some(&e.id)==s.snapshot.current.as_ref() && e.state==JobState::Completed){
+                            e.revision=e.revision.saturating_add(1);
+                            e.state=JobState::Pending;
+                            v.persist();
+                            v.session.message=Some("Revision ready. Choose source and timing, then Current to run. Previous files are preserved.".into());
+                            cx.notify()
+                        }
+                    })));
+                }
                 for (j, src) in ep.choices.iter().enumerate() {
                     let active = ep.source.as_ref() == Some(src);
                     let src = src.clone();

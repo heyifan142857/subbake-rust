@@ -43,6 +43,8 @@ impl EpisodeSource {
 #[derive(Clone, Default, Debug, Serialize, Deserialize)]
 pub struct Episode {
     #[serde(default)]
+    pub revision: u32,
+    #[serde(default)]
     pub approximate: bool,
     pub id: EpisodeId,
     pub season: u32,
@@ -267,6 +269,7 @@ impl Workspace {
                     .as_ref()
                     .is_some_and(|s| ep.choices.contains(s))
             {
+                ep.revision = saved.revision;
                 ep.approximate = saved.approximate;
                 ep.state = saved.state;
                 ep.output = saved.output;
@@ -390,7 +393,10 @@ impl JobRequest {
             return Err(invalid("Unsafe output directory"));
         }
         fs::create_dir_all(&dir)?;
-        let name = self.episode.id.replace('/', " - ");
+        let mut name = self.episode.id.replace('/', " - ");
+        if self.episode.revision > 0 {
+            name.push_str(&format!(".r{}", self.episode.revision));
+        }
         let runtime = self
             .root
             .join(".subbake")
@@ -448,6 +454,10 @@ impl JobRequest {
                     let mut settings = crate::transcription::TranscriptionSettings::default();
                     crate::transcription::apply_asr_configuration(&mut settings, &self.settings);
                     self.speech.apply(&mut settings);
+                    if self.episode.revision > 0 {
+                        settings.resume = false;
+                        settings.use_cache = false;
+                    }
                     let transcript = crate::transcription::transcribe(
                         crate::transcription::TranscriptionRequest {
                             media_path: extracted,
@@ -580,6 +590,15 @@ mod tests {
         assert!(fs::read_to_string(&output)?.contains("MOCK"));
         fs::write(&output, "protected")?;
         assert!(job().run(&cx).is_err());
+        let mut redo = job();
+        redo.episode.revision = 1;
+        let new_path = redo
+            .run(&cx)?
+            .translation
+            .outcome
+            .output_path
+            .expect("revision");
+        assert_ne!(new_path, output);
         assert_eq!(fs::read_to_string(output)?, "protected");
         assert_eq!(fs::read_to_string(source)?, content);
         Ok(())

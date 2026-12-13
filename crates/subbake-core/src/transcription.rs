@@ -4,7 +4,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::{CoreError, CoreResult};
 
-pub const SEGMENTATION_VERSION: u64 = 1;
+pub const SEGMENTATION_VERSION: u64 = 2;
 const PAUSE_MS: u64 = 700;
 const MAX_DURATION_MS: u64 = 6_000;
 const MAX_GRAPHEMES: usize = 84;
@@ -314,7 +314,7 @@ fn smart_cues(
         let should_break = if let Some(next) = units.get(position) {
             let text =
                 segment.text[current.0..last.1].trim_end_matches(['"', '\'', '”', '’', '」', '』']);
-            let sentence = text.ends_with(['.', '!', '?', '。', '！', '？']);
+            let sentence = text.trim_end().ends_with(['.', '!', '?', '。', '！', '？']);
             next.2.start_ms.saturating_sub(last.2.end_ms) >= PAUSE_MS
                 || (sentence && last.2.end_ms.saturating_sub(current.2.start_ms) >= 1_000)
                 || next.2.end_ms.saturating_sub(current.2.start_ms) > MAX_DURATION_MS
@@ -378,6 +378,14 @@ mod tests {
                     .collect(),
             }],
         }
+    }
+
+    #[test]
+    fn whitespace_after_sentence_still_splits_aligned_tokens() {
+        let raw = recognition(&[("First. ", 0, 1200), ("Second.", 1400, 2800)]);
+        let cues = smart_cues(&raw.segments[0], 0).expect("timed");
+        assert_eq!(cues.len(), 2);
+        assert_eq!(cues[1].text, "Second.");
     }
 
     #[test]

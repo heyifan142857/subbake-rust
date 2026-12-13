@@ -21,6 +21,22 @@ def span(start, end):
     return dict(start_ms=round(start * 1000), end_ms=round(end * 1000))
 
 
+def utterances(audio, rate):
+    """Cut long quiet gaps before alignment. Keep short pauses in context."""
+    frame = rate // 50
+    full = len(audio) // frame
+    if full == 0:
+        return [(0, len(audio))]
+    peaks = np.max(np.abs(audio[:full*frame].reshape(full, frame)), axis=1)
+    voiced = np.flatnonzero(peaks > 0.003)
+    cuts = [0]
+    for i in np.flatnonzero(np.diff(voiced) >= 75):
+        cut = int(voiced[i] + voiced[i+1] + 1) * frame // 2
+        if cut - cuts[-1] >= 2*rate and len(audio) - cut >= 2*rate:
+            cuts.append(cut)
+    return list(zip(cuts, cuts[1:] + [len(audio)]))
+
+
 def recognize(model, req, precise):
     audio, rate = sf.read(req["audio"], dtype="float32")
     if audio.ndim > 1:
@@ -35,49 +51,54 @@ def recognize(model, req, precise):
         lang = codes.get(detected, "auto")
     segments = []
     if precise and lang in aligned:
-        result = model.transcribe(audio=(audio, rate), language=names[lang], return_time_stamps=True)[0]
-        words = result.time_stamps.items if result.time_stamps else []
-        text = result.text
-        if text.strip() and not words:
-            raise ValueError("alignment")
-        offsets = []
-        pos = 0
-        for word in words:
-            start = text.casefold().find(word.text.casefold(), pos)
-            if start < 0:
+        intervals = utterances(audio, rate)
+        results = model.transcribe(audio=[(audio[a:b], rate) for a,b in intervals],
+                                   language=names[lang], return_time_stamps=True)
+        for (a, b), result in zip(intervals, results, strict=True):
+            clip = audio[a:b]
+            offset = a / rate
+            words = result.time_stamps.items if result.time_stamps else []
+            text = result.text
+            if text.strip() and not words:
                 raise ValueError("alignment")
-            offsets.append(start if offsets else 0)
-            pos = start + len(word.text)
-        offsets.append(len(text))
-        # A forced alignment can extend a short function word across a long
-        # pause. Clip only sustained, near-silent margins inside its span.
-        spans = []
-        for word in words:
-            start, end = word.start_time, word.end_time
-            if end - start > 0.8:
-                part = audio[round(start*rate):round(end*rate)]
-                voiced = np.flatnonzero(np.abs(part) > 0.003)
-                if len(voiced):
-                    if voiced[-1] < len(part) - rate*0.5:
-                        end = start + (voiced[-1].item()+1)/rate + 0.04
-                    if voiced[0] > rate*0.5:
-                        start += voiced[0].item()/rate - 0.04
-            spans.append((start, end))
-        # Separate word ownership from chunk edges before Rust segmentation.
-        tokens = []
-        for i, (start, end) in enumerate(spans):
-            tokens.append(dict(text=text[offsets[i]:offsets[i+1]], timing=span(start, end)))
-            boundary = i+1 == len(words)
-            if not boundary:
-                following_start, following_end = spans[i+1]
-                midpoint = (start + end) * 500
-                next_midpoint = (following_start + following_end) * 500
-                boundary = any(midpoint < cut <= next_midpoint for cut in (lo, hi))
-                boundary |= following_start - end >= 0.7
-            if boundary or end - tokens[0]["timing"]["start_ms"]/1000 >= 5:
-                segments.append(dict(text="".join(t["text"] for t in tokens), tokens=tokens,
-                                     timing=dict(start_ms=tokens[0]["timing"]["start_ms"], end_ms=tokens[-1]["timing"]["end_ms"])))
-                tokens = []
+            offsets = []
+            pos = 0
+            for word in words:
+                start = text.casefold().find(word.text.casefold(), pos)
+                if start < 0:
+                    raise ValueError("alignment")
+                offsets.append(start if offsets else 0)
+                pos = start + len(word.text)
+            offsets.append(len(text))
+            # A forced alignment can extend a short function word across a long
+            # pause. Clip only sustained, near-silent margins inside its span.
+            spans = []
+            for word in words:
+                start, end = word.start_time, word.end_time
+                if end - start > 0.8:
+                    part = clip[round(start*rate):round(end*rate)]
+                    voiced = np.flatnonzero(np.abs(part) > 0.003)
+                    if len(voiced):
+                        if voiced[-1] < len(part) - rate*0.5:
+                            end = start + (voiced[-1].item()+1)/rate + 0.04
+                        if voiced[0] > rate*0.5:
+                            start += voiced[0].item()/rate - 0.04
+                spans.append((start + offset, end + offset))
+            # Separate word ownership from chunk edges before Rust segmentation.
+            tokens = []
+            for i, (start, end) in enumerate(spans):
+                tokens.append(dict(text=text[offsets[i]:offsets[i+1]], timing=span(start, end)))
+                boundary = i+1 == len(words)
+                if not boundary:
+                    following_start, following_end = spans[i+1]
+                    midpoint = (start + end) * 500
+                    next_midpoint = (following_start + following_end) * 500
+                    boundary = any(midpoint < cut <= next_midpoint for cut in (lo, hi))
+                    boundary |= following_start - end >= 0.7
+                if boundary or end - tokens[0]["timing"]["start_ms"]/1000 >= 5:
+                    segments.append(dict(text="".join(t["text"] for t in tokens), tokens=tokens,
+                                         timing=dict(start_ms=tokens[0]["timing"]["start_ms"], end_ms=tokens[-1]["timing"]["end_ms"])))
+                    tokens = []
     else:
         for i in range(start_sample, end_sample, rate*6):
             part = audio[i:min(i+rate*6, end_sample)]
@@ -107,7 +128,7 @@ def run():
                 cpu_dtype = torch.bfloat16 if req["model"].endswith("Qwen3-ASR-1.7B") else torch.float32
                 kwargs = dict(dtype=cpu_dtype if device == "cpu" else torch.float16, device_map=device)
                 align = req.get("aligner")
-                model = Qwen3ASRModel.from_pretrained(req["model"], **kwargs, max_new_tokens=2048,
+                model = Qwen3ASRModel.from_pretrained(req["model"], **kwargs, max_new_tokens=2048, max_inference_batch_size=2,
                     forced_aligner=align, forced_aligner_kwargs=kwargs if align else None)
             response = dict(result=recognize(model, req, bool(align)))
         except Exception as exc:

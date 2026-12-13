@@ -411,7 +411,7 @@ pub(crate) fn transcribe_media_incremental_with_progress(
         )));
     }
     let version = format!(
-        "qwen-asr-0.0.6-v5-90s-2s-{folder}-{}-{:?}-{}",
+        "qwen-asr-0.0.6-v6-90s-2s-{folder}-{}-{:?}-{}",
         request.settings.device,
         qwen::aligner(&model_path, &request.settings),
         include_str!("models.json")
