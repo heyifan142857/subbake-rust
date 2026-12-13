@@ -1,0 +1,503 @@
+use crate::{
+    AppError, AppResult, QualityGate, TaskContext,
+    configuration::ResolvedSettings,
+    queue::{JobState, QueueSnapshot},
+    translation::{RuntimeReusePolicy, TranslationRequest, TranslationResult, translate},
+};
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+    sync::LazyLock,
+};
+use subbake_adapters::{is_supported_subtitle_path, write_file_atomically};
+pub type EpisodeId = String;
+const OUTPUT: &str = "SubBake Output";
+static NUMBER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)(?:^|[^a-z0-9])(?:(?:s(\d{1,3})[ ._-]*e|(\d{1,3})x|ep?)[ ._-]*(\d{1,4})|第(\d{1,4})集)(?:[^0-9]|$)").expect("episode")
+});
+static SEASON: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)^(?:season[ ._-]*|s|第)(\d{1,3})(?:季)?$").expect("season"));
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub enum EpisodeSource {
+    Subtitle(PathBuf),
+    Text(PathBuf, u32),
+    Audio(PathBuf, u32),
+}
+impl EpisodeSource {
+    pub fn path(&self) -> &Path {
+        match self {
+            Self::Subtitle(p) | Self::Text(p, _) | Self::Audio(p, _) => p,
+        }
+    }
+    pub fn label(&self) -> String {
+        match self {
+            Self::Subtitle(p) => p.display().to_string(),
+            Self::Text(p, i) => format!("{} · subtitle #{i}", p.display()),
+            Self::Audio(p, i) => format!("{} · audio #{i}", p.display()),
+        }
+    }
+}
+#[derive(Clone, Default, Debug, Serialize, Deserialize)]
+pub struct Episode {
+    pub id: EpisodeId,
+    pub season: u32,
+    pub number: u32,
+    pub choices: Vec<EpisodeSource>,
+    pub source: Option<EpisodeSource>,
+    pub state: JobState,
+    pub output: Option<PathBuf>,
+    pub original: Option<PathBuf>,
+}
+#[derive(Clone, Default, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WorkspaceSettings {
+    pub profile: Option<String>,
+    pub source: Option<String>,
+    pub target: Option<String>,
+    pub mode: Option<crate::configuration::TranslationMode>,
+    pub bilingual: Option<bool>,
+}
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WorkspaceSnapshot {
+    pub episodes: Vec<Episode>,
+    pub current: Option<EpisodeId>,
+    pub queue: QueueSnapshot,
+    pub collapsed: bool,
+    pub agent: bool,
+    pub left: u16,
+    pub right: u16,
+    pub scroll: BTreeMap<String, usize>,
+}
+pub struct Workspace {
+    pub root: PathBuf,
+    pub snapshot: WorkspaceSnapshot,
+    pub settings: WorkspaceSettings,
+    _lock: fs::File,
+}
+fn invalid(e: impl ToString) -> AppError {
+    AppError::invalid_input(e.to_string())
+}
+fn discover(root: &Path, dir: &Path, files: &mut Vec<PathBuf>, cx: &TaskContext) -> AppResult<()> {
+    for entry in fs::read_dir(dir)? {
+        cx.cancellation.check()?;
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_lowercase();
+        if name.starts_with('.')
+            || name == "subbake output"
+            || name.contains(".translated.")
+            || name.contains(".bilingual.")
+            || name.contains(".source.")
+        {
+            continue;
+        }
+        if kind.is_dir() {
+            discover(root, &path, files, cx)?
+        } else if kind.is_file()
+            && (is_supported_subtitle_path(&path)
+                || matches!(
+                    name.rsplit('.').next(),
+                    Some(
+                        "mp4"
+                            | "mkv"
+                            | "webm"
+                            | "mov"
+                            | "m4v"
+                            | "avi"
+                            | "mp3"
+                            | "wav"
+                            | "flac"
+                            | "m4a"
+                            | "ogg"
+                            | "aac"
+                    )
+                ))
+        {
+            files.push(path.strip_prefix(root).map_err(invalid)?.to_owned());
+        }
+    }
+    Ok(())
+}
+fn identify(p: &Path) -> (u32, u32, String) {
+    let stem = p.file_stem().unwrap_or_default().to_string_lossy();
+    let season = p
+        .ancestors()
+        .skip(1)
+        .find_map(|a| SEASON.captures(a.file_name()?.to_str()?)?[1].parse().ok())
+        .unwrap_or(1);
+    if let Some(m) = NUMBER.captures(&stem) {
+        let n = |i| m.get(i).and_then(|s| s.as_str().parse::<u32>().ok());
+        let s = n(1).or_else(|| n(2)).unwrap_or(season);
+        let e = n(3).or_else(|| n(4)).unwrap_or_default();
+        return (s, e, format!("S{s:02}E{e:02}"));
+    }
+    let base = stem
+        .rsplit_once('.')
+        .filter(|(_, l)| {
+            matches!(
+                l.to_ascii_lowercase().as_str(),
+                "en" | "ja" | "zh" | "zh-hans" | "zh-hant" | "ko" | "fr" | "de" | "es"
+            )
+        })
+        .map_or(stem.as_ref(), |(b, _)| b);
+    (
+        season,
+        base.parse().unwrap_or(u32::MAX),
+        p.with_file_name(base).display().to_string(),
+    )
+}
+fn tracks(root: &Path, p: &Path, bitmap: &mut bool) -> Vec<EpisodeSource> {
+    let Ok(out) = std::process::Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "stream=index,codec_type,codec_name",
+            "-of",
+            "json",
+        ])
+        .arg(root.join(p))
+        .output()
+    else {
+        return vec![];
+    };
+    let data: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
+    data["streams"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|s| {
+            let index = u32::try_from(s["index"].as_u64()?).ok()?;
+            match s["codec_type"].as_str()? {
+                "audio" => Some(EpisodeSource::Audio(p.into(), index)),
+                "subtitle"
+                    if matches!(
+                        s["codec_name"].as_str()?,
+                        "subrip" | "ass" | "ssa" | "webvtt" | "mov_text" | "text"
+                    ) =>
+                {
+                    Some(EpisodeSource::Text(p.into(), index))
+                }
+                "subtitle" => {
+                    *bitmap = true;
+                    None
+                }
+                _ => None,
+            }
+        })
+        .collect()
+}
+fn read<T: for<'a> Deserialize<'a> + Default>(p: &Path) -> AppResult<T> {
+    if !p.try_exists()? {
+        return Ok(T::default());
+    }
+    let data = fs::read_to_string(p)?;
+    if p.extension().is_some_and(|e| e == "toml") {
+        toml::from_str(&data).map_err(invalid)
+    } else {
+        serde_json::from_str(&data).map_err(invalid)
+    }
+}
+impl Workspace {
+    pub fn open(root: &Path, cx: &TaskContext) -> AppResult<Self> {
+        let root = root.canonicalize()?;
+        let dir = root.join(".subbake");
+        if dir.is_symlink() {
+            return Err(invalid("Unsafe workspace state directory"));
+        }
+        fs::create_dir_all(&dir)?;
+        let lock = fs::File::open(&dir)?;
+        rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive)
+            .map_err(|_| invalid("Workspace already open"))?;
+        let mut snapshot: WorkspaceSnapshot = read(&dir.join("workspace-state.json"))?;
+        let settings = read(&dir.join("workspace.toml"))?;
+        let mut files = Vec::new();
+        discover(&root, &root, &mut files, cx)?;
+        files.sort();
+        let mut groups = BTreeMap::<_, Vec<_>>::new();
+        for path in files {
+            groups.entry(identify(&path)).or_default().push(path);
+        }
+        let mut old: BTreeMap<_, _> = std::mem::take(&mut snapshot.episodes)
+            .into_iter()
+            .map(|e| (e.id.clone(), e))
+            .collect();
+        for ((season, number, id), paths) in groups {
+            cx.cancellation.check()?;
+            let mut choices = vec![];
+            let mut videos = 0;
+            let mut bitmap = false;
+            for p in paths {
+                if is_supported_subtitle_path(&p) {
+                    choices.push(EpisodeSource::Subtitle(p))
+                } else {
+                    videos += 1;
+                    choices.extend(tracks(&root, &p, &mut bitmap));
+                }
+            }
+            choices.sort_by_key(|s| match s {
+                EpisodeSource::Subtitle(_) => 0,
+                EpisodeSource::Text(..) => 1,
+                EpisodeSource::Audio(..) => 2,
+            });
+            let mut ep = Episode {
+                id: id.clone(),
+                season,
+                number,
+                choices,
+                ..Default::default()
+            };
+            if let Some(saved) = old.remove(&id)
+                && saved.choices == ep.choices
+                && saved
+                    .source
+                    .as_ref()
+                    .is_some_and(|s| ep.choices.contains(s))
+            {
+                ep.state = saved.state;
+                ep.output = saved.output;
+                ep.original = saved.original;
+                ep.source = saved.source;
+                for path in [&mut ep.output, &mut ep.original] {
+                    if path.as_ref().is_some_and(|p| {
+                        !p.starts_with(OUTPUT)
+                            || !p
+                                .components()
+                                .all(|c| matches!(c, std::path::Component::Normal(_)))
+                            || !root.join(p).is_file()
+                    }) {
+                        *path = None;
+                    }
+                }
+                if ep.state == JobState::Running
+                    || ep.output.is_none() && ep.state == JobState::Completed
+                {
+                    ep.state = JobState::Pending;
+                }
+            } else if videos <= 1
+                && let Some(first) = ep.choices.first()
+                && !(bitmap && matches!(first, EpisodeSource::Audio(..)))
+                && ep.choices.get(1).is_none_or(|next| {
+                    std::mem::discriminant(first) != std::mem::discriminant(next)
+                })
+            {
+                ep.source = Some(first.clone());
+            }
+            snapshot.episodes.push(ep);
+        }
+        snapshot.queue.recover();
+        snapshot.queue.pending.retain(|id| {
+            snapshot
+                .episodes
+                .iter()
+                .any(|e| e.id == *id && e.source.is_some() && e.state != JobState::Completed)
+        });
+        if !snapshot
+            .episodes
+            .iter()
+            .any(|e| Some(&e.id) == snapshot.current.as_ref())
+        {
+            snapshot.current = snapshot.episodes.first().map(|e| e.id.clone())
+        }
+        Ok(Self {
+            root,
+            snapshot,
+            settings,
+            _lock: lock,
+        })
+    }
+    pub fn save(&self) -> AppResult<()> {
+        let dir = self.root.join(".subbake");
+        if dir.is_symlink() {
+            return Err(invalid("Workspace state directory changed"));
+        }
+        write_file_atomically(
+            &dir.join("workspace.toml"),
+            toml::to_string(&self.settings).map_err(invalid)?.as_bytes(),
+        )?;
+        write_file_atomically(
+            &dir.join("workspace-state.json"),
+            &serde_json::to_vec(&self.snapshot).map_err(invalid)?,
+        )
+    }
+}
+pub struct JobRequest {
+    pub root: PathBuf,
+    pub episode: Episode,
+    pub settings: ResolvedSettings,
+}
+impl JobRequest {
+    pub fn run(mut self, cx: &TaskContext) -> AppResult<(PathBuf, TranslationResult)> {
+        let source = self
+            .episode
+            .source
+            .ok_or_else(|| invalid("Select a source first"))?;
+        let input = self.root.join(source.path());
+        if !input.canonicalize()?.starts_with(&self.root) {
+            return Err(invalid("Source outside workspace"));
+        }
+        let dir = self
+            .root
+            .join(OUTPUT)
+            .join(format!("Season {:02}", self.episode.season));
+        if dir.is_symlink() || self.root.join(OUTPUT).is_symlink() {
+            return Err(invalid("Unsafe output directory"));
+        }
+        fs::create_dir_all(&dir)?;
+        let name = self.episode.id.replace('/', " - ");
+        let runtime = self
+            .root
+            .join(".subbake")
+            .join(format!("season-{}", self.episode.season));
+        self.settings.storage.runtime_dir = Some(runtime.clone());
+        let original = match source {
+            EpisodeSource::Subtitle(_) => input,
+            track => {
+                let temp = tempfile::tempdir_in(&dir)?;
+                let dest = temp.path().join("source.srt");
+                let (idx, audio) = match track {
+                    EpisodeSource::Text(_, i) => (i, false),
+                    EpisodeSource::Audio(_, i) => (i, true),
+                    _ => unreachable!(),
+                };
+                let extracted = if audio {
+                    temp.path().join("track.wav")
+                } else {
+                    dest.clone()
+                };
+                let mut cmd = std::process::Command::new("ffmpeg");
+                cmd.args(["-nostdin", "-v", "error", "-i"])
+                    .arg(input)
+                    .arg("-map")
+                    .arg(format!("0:{idx}"));
+                if audio {
+                    cmd.args(["-ar", "16000", "-ac", "1"]);
+                }
+                let mut child = cmd.arg(&extracted).spawn()?;
+                loop {
+                    if cx.cancellation.is_cancelled() {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return Err(AppError::Cancelled);
+                    }
+                    if let Some(status) = child.try_wait()? {
+                        if !status.success() {
+                            return Err(invalid("Track extraction failed"));
+                        }
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                if audio {
+                    let mut settings = crate::transcription::TranscriptionSettings::default();
+                    crate::transcription::apply_whisper_configuration(
+                        &mut settings,
+                        &self.settings,
+                    );
+                    settings.language = Some(self.settings.translation.source_language.clone());
+                    crate::transcription::transcribe(
+                        crate::transcription::TranscriptionRequest {
+                            media_path: extracted,
+                            output_path: Some(dest.clone()),
+                            overwrite: false,
+                            settings,
+                        },
+                        QualityGate::Never,
+                        cx,
+                    )?;
+                }
+                let final_path = dir.join(format!("{name}.source.srt"));
+                if final_path.exists() {
+                    if fs::read(&dest)? != fs::read(&final_path)? {
+                        return Err(invalid("Conflicting source output"));
+                    }
+                } else {
+                    fs::hard_link(dest, &final_path)?
+                }
+                final_path
+            }
+        };
+        let suffix = if self.settings.output.bilingual {
+            "bilingual"
+        } else {
+            &self.settings.translation.target_language
+        };
+        if suffix.contains('/') {
+            return Err(invalid("Invalid language"));
+        }
+        let ext = self.settings.output_format().unwrap_or_else(|| {
+            original
+                .extension()
+                .and_then(|x| x.to_str())
+                .unwrap_or("srt")
+        });
+        let output = dir.join(format!("{name}.{suffix}.{ext}"));
+        let result = translate(
+            TranslationRequest {
+                input_path: original.clone(),
+                output_path: Some(output),
+                output_language_tag: None,
+                overwrite: false,
+                runtime_reuse: RuntimeReusePolicy::Configured,
+                settings: self.settings,
+            },
+            QualityGate::Never,
+            cx,
+        )?;
+        Ok((original, result))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn discover_lock_move_and_recover() -> AppResult<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path().join("series");
+        for (s, count) in [(1, 12), (2, 24)] {
+            let dir = root.join(format!("Season {s}"));
+            fs::create_dir_all(&dir)?;
+            for e in 1..=count {
+                fs::write(dir.join(format!("E{e}.en.srt")), "")?;
+            }
+        }
+        fs::write(root.join("S01E01.ja.srt"), "")?;
+        fs::write(root.join("S01E90.translated.srt"), "")?;
+        fs::create_dir(root.join(OUTPUT))?;
+        fs::write(root.join(OUTPUT).join("S01E88.srt"), "")?;
+        let cx = TaskContext::default();
+        let mut w = Workspace::open(&root, &cx)?;
+        assert!(Workspace::open(&root, &cx).is_err());
+        assert_eq!(w.snapshot.episodes.len(), 36);
+        assert!(w.snapshot.episodes[0].source.is_none());
+        assert_eq!(w.snapshot.episodes[9].id, "S01E10");
+        assert_eq!(w.snapshot.episodes[35].id, "S02E24");
+        let q = &mut w.snapshot.queue;
+        for id in ["S01E02", "S01E03", "S01E02"] {
+            q.add(id.into())
+        }
+        q.prioritize("S01E03");
+        q.enabled = true;
+        assert_eq!(q.start_next().as_deref(), Some("S01E03"));
+        w.save()?;
+        drop(w);
+        let moved = tmp.path().join("moved");
+        fs::rename(root, &moved)?;
+        let w = Workspace::open(&moved, &cx)?;
+        assert_eq!(w.snapshot.queue.pending, ["S01E03", "S01E02"]);
+        assert!(!w.snapshot.queue.enabled);
+        Ok(())
+    }
+    #[test]
+    fn numbering() {
+        for p in ["S01E03.mkv", "1x03.srt", "EP03.srt", "第03集.ass", "E3.srt"] {
+            assert_eq!(identify(Path::new(p)).2, "S01E03")
+        }
+    }
+}

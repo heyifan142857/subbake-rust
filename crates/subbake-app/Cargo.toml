@@ -10,10 +10,13 @@ publish.workspace = true
 
 [dependencies]
 serde_json = "1"
+serde = {version="1", features=["derive"]}
+toml = "1.1"
+regex = "1"
+rustix = {version="1", features=["fs"]}
 subbake-adapters = { version = "=0.2.0-alpha.2", path = "../subbake-adapters" }
 subbake-core = { version = "=0.2.0-alpha.2", path = "../subbake-core" }
 
-[dev-dependencies]
 tempfile.workspace = true
 
 [lints]
