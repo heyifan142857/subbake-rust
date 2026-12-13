@@ -61,7 +61,7 @@ jobs:
         run: cargo build -p subbake-cli
 
       - name: Run full workspace tests
-        run: cargo test --workspace --no-fail-fast
+        run: cargo test --workspace --exclude subbake-desktop --no-fail-fast
 
       - uses: astral-sh/setup-uv@v7
       - name: Run fresh install and transcription smoke test

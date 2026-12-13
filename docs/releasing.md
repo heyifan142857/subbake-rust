@@ -14,8 +14,8 @@ come from GitHub Actions, never from a developer workstation.
 
    ```bash
    cargo fmt --check
-   cargo clippy --workspace --all-targets -- -D warnings
-   cargo test --workspace --no-fail-fast
+   cargo clippy --workspace --exclude subbake-desktop --all-targets -- -D warnings
+   cargo test --workspace --exclude subbake-desktop --no-fail-fast
    cargo build --locked --release -p subbake-cli
    cargo audit
    cargo deny check licenses bans sources
@@ -74,3 +74,16 @@ Publish the GitHub draft while leaving alpha, beta, and release-candidate builds
 marked as pre-releases. Verify the release page and assets from a signed-out
 browser session. Record newly discovered problems as issues and publish fixes as
 a new version instead of replacing existing assets.
+
+## Desktop dependency notices
+
+The desktop font stack pulls in [option-ext 0.2.0](https://github.com/soc/option-ext/tree/272f22fc9ea1ac6b08f01704af52c4ac338df4e2).
+Its original manifest and published crate declare MPL-2.0. Exhibit B appears
+only in the standard license text. The upstream history starts at MPL-2.0.
+See [Mozilla's FAQ](https://www.mozilla.org/en-US/MPL/2.0/FAQ/) and
+[sections 3.2 and 3.3](https://www.mozilla.org/en-US/MPL/2.0/).
+Keep the notices and provide recipients with access to the corresponding
+MPL source when distributing a desktop binary. Include any modifications.
+
+The WTFPL exception covers only terminfo 0.9.0. Its lockfile entry can be
+inactive in the build graph. Review any replacement version separately.

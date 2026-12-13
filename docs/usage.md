@@ -833,8 +833,8 @@ Run the required project checks:
 
 ```bash
 cargo fmt --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo clippy --workspace --exclude subbake-desktop --all-targets -- -D warnings
+cargo test --workspace --exclude subbake-desktop
 ```
 
 Evaluation documentation:

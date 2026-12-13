@@ -34,7 +34,7 @@ jobs:
           rustc "+${{ env.MSRV }}" --version --verbose
 
       - name: Check every target with the locked dependency graph
-        run: cargo "+${{ env.MSRV }}" check --workspace --all-targets --locked
+        run: cargo "+${{ env.MSRV }}" check --workspace --exclude subbake-desktop --all-targets --locked
 
   linux-quality:
     name: Linux / format, lint, and test
@@ -66,10 +66,10 @@ jobs:
         run: cargo fmt --check
 
       - name: Run Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --exclude subbake-desktop --all-targets -- -D warnings
 
       - name: Run tests
-        run: cargo test --workspace --no-fail-fast
+        run: cargo test --workspace --exclude subbake-desktop --no-fail-fast
 
       - name: Check CLI without the interactive agent
         run: cargo check -p subbake-cli --all-targets --no-default-features

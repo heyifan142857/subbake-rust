@@ -27,14 +27,12 @@ sudo apt install build-essential pkg-config cmake libfontconfig1-dev libfreetype
   libxcb1-dev libvulkan1 mesa-vulkan-drivers xdg-desktop-portal fonts-noto-cjk
 ```
 
-Run these commands from the repository root. Cargo selects the desktop
-toolchain and lockfile when you enter the desktop directory.
+Run these commands from the repository root.
 
 ```bash
-cd desktop
-cargo run --locked -- ../sample.srt
+cargo run --locked -p subbake-desktop -- sample.srt
 # Optional installation into the Cargo bin directory
-cargo install --locked --path .
+cargo install --locked --path desktop
 sbake-gui episode.srt
 ```
 
@@ -123,9 +121,11 @@ and select **Reload settings**.
 
 ## Architecture and checks
 
-Both workspaces pin Rust 1.100.0. The root workspace keeps Rust 1.88 as its
-minimum version. The desktop workspace locks GPUI 0.3 separately so that
-GNU CLI builds do not require graphics libraries.
+The CLI, desktop and libraries share the root Cargo workspace, Rust 1.100.0
+toolchain, Cargo.lock and target directory. GPUI 0.3 belongs to the desktop
+package. Default members keep CLI builds independent of graphics libraries.
+The CLI and libraries retain Rust 1.88 as their minimum version.
+Use `--workspace` to include the desktop when its native dependencies are installed.
 
 Both frontends call typed synchronous use cases in `subbake-app`. GPUI owns
 the session and virtualized lists. Workers use independent job IDs and
@@ -137,16 +137,15 @@ structured segments before bilingual rendering.
 # Repository root
 cargo test --workspace --locked
 cargo check --locked -p subbake-cli --no-default-features
-cargo +1.88.0 check --workspace --locked --all-targets
+cargo +1.88.0 check --workspace --exclude subbake-desktop --locked --all-targets
 
-cd desktop
-cargo fmt --check
-cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked
-cargo build --locked
+cargo fmt --all --check
+cargo clippy --workspace --locked --all-targets -- -D warnings
+cargo test -p subbake-desktop --locked
+cargo build -p subbake-desktop --locked
 # Additional Ubuntu packages: xvfb, xauth, xdotool and weston
-xvfb-run -a -s "-screen 0 1280x900x24" bash ../scripts/ci/desktop_smoke.sh
-xvfb-run -a -s "-screen 0 1280x900x24" bash ../scripts/ci/desktop_smoke.sh wayland
+xvfb-run -a -s "-screen 0 1280x900x24" bash scripts/ci/desktop_smoke.sh
+xvfb-run -a -s "-screen 0 1280x900x24" bash scripts/ci/desktop_smoke.sh wayland
 ```
 
 Desktop CI runs Mock translation under Xvfb and nested Weston, verifies the

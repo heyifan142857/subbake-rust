@@ -46,11 +46,11 @@ cargo install --path crates/subbake-cli --no-default-features
 
 ### Linux 桌面端（预览）
 
-桌面端支持单文件预览、离线质检、模型配置、剧集队列和 Agent 审批。用 Ctrl+Shift+O 打开剧集目录，Ctrl+B 切换剧集栏，Ctrl+J 打开 Agent。按[桌面端构建说明](docs/desktop.md)安装系统依赖后，在仓库根目录执行以下命令。桌面端有独立的工具链和锁文件。
+桌面端支持单文件预览、离线质检、模型配置、剧集队列和 Agent 审批。用 Ctrl+Shift+O 打开剧集目录，Ctrl+B 切换剧集栏，Ctrl+J 打开 Agent。按[桌面端构建说明](docs/desktop.md)安装系统依赖后，在仓库根目录执行以下命令。命令行和桌面端共用根目录的 Cargo 工作区、工具链和锁文件。默认构建只包含命令行和共享库，构建桌面端时指定包名。
 
 ```bash
-cd desktop
-cargo run --locked -- ../sample.srt
+cargo run --locked -p subbake-desktop -- sample.srt
+cargo run --locked -p subbake-desktop -- /path/to/series
 ```
 
 ## 快速开始

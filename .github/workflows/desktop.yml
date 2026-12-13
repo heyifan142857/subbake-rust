@@ -16,9 +16,6 @@ jobs:
   linux:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    defaults:
-      run:
-        working-directory: desktop
     steps:
       - uses: actions/checkout@v7
       - name: Install native development and test packages
@@ -29,21 +26,21 @@ jobs:
             libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-dev \
             libx11-xcb-dev libxcb1-dev libvulkan1 mesa-vulkan-drivers \
             xvfb xauth xdotool weston fonts-noto-cjk
-      - name: Select the desktop toolchain
+      - name: Check the workspace toolchain
         run: |
           rustup show active-toolchain
           rustc --version
       - name: Check format and lints
         run: |
-          cargo fmt --check
-          cargo clippy --locked --all-targets -- -D warnings
+          cargo fmt --all --check
+          cargo clippy -p subbake-desktop --locked --all-targets -- -D warnings
       - name: Build and test
         run: |
-          cargo build --locked
-          cargo test --locked
+          cargo build -p subbake-desktop --locked
+          cargo test -p subbake-desktop --locked
       - name: Translate with the built-in mock on X11
-        run: xvfb-run -a -s "-screen 0 1280x900x24" bash ../scripts/ci/desktop_smoke.sh
+        run: xvfb-run -a -s "-screen 0 1280x900x24" bash scripts/ci/desktop_smoke.sh
       - name: Translate a folder with the built-in mock
-        run: xvfb-run -a -s "-screen 0 1280x900x24" bash ../scripts/ci/desktop_smoke.sh x11 series
+        run: xvfb-run -a -s "-screen 0 1280x900x24" bash scripts/ci/desktop_smoke.sh x11 series
       - name: Translate with the built-in mock on Wayland
-        run: xvfb-run -a -s "-screen 0 1280x900x24" bash ../scripts/ci/desktop_smoke.sh wayland
+        run: xvfb-run -a -s "-screen 0 1280x900x24" bash scripts/ci/desktop_smoke.sh wayland

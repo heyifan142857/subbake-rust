@@ -41,10 +41,10 @@ if [[ "${1:-x11}" == wayland ]]; then
     # Weston is the only X11 client on this dedicated display.
     window="$(xdotool mousemove 320 300 getmouselocation --shell | sed -n 's/^WINDOW=//p')"
     echo "Weston window $window"
-    env -u DISPLAY WAYLAND_DISPLAY=wayland-test "$root/desktop/target/debug/sbake-gui" "$input" &
+    env -u DISPLAY WAYLAND_DISPLAY=wayland-test "${CARGO_TARGET_DIR:-$root/target}/debug/sbake-gui" "$input" &
     app=$!
 else
-    "$root/desktop/target/debug/sbake-gui" "$input" &
+    "${CARGO_TARGET_DIR:-$root/target}/debug/sbake-gui" "$input" &
     app=$!
     window="$(timeout 30 xdotool search --sync --onlyvisible --name '^SubBake$' | head -n1)"
 fi
