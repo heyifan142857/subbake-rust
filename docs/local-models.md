@@ -26,3 +26,10 @@ was 2,215,736 KiB and CPU time 392.34 s. No GPU measurements were made.
 The caller assigned the IDs. Four structural failures block release.
 Before enabling this backend, protect layout outside inference, rerun
 the gate and evaluate real dialogue against independent references.
+
+Run `python3 scripts/models/score_mt.py target/debug/sbake results.jsonl`
+for deterministic formatting checks and reference comparisons. Standalone
+QA returned zero errors and warnings for all three sets. The respective
+chrF scores were 0.498, 0.441 and 0.721. Each comparison produced 10 major
+and 10 minor mechanical findings. The synthetic references omit ASS wrappers
+added at benchmark time. Use the direct tag comparison for preservation.

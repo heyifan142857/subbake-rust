@@ -43,5 +43,7 @@ jobs:
           cargo test --locked
       - name: Translate with the built-in mock on X11
         run: xvfb-run -a -s "-screen 0 1280x900x24" bash ../scripts/ci/desktop_smoke.sh
+      - name: Translate a folder with the built-in mock
+        run: xvfb-run -a -s "-screen 0 1280x900x24" bash ../scripts/ci/desktop_smoke.sh x11 series
       - name: Translate with the built-in mock on Wayland
         run: xvfb-run -a -s "-screen 0 1280x900x24" bash ../scripts/ci/desktop_smoke.sh wayland

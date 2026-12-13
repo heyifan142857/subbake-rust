@@ -210,9 +210,8 @@ mode = "cinema"
 target_language = "English"
 
 [profiles.local-transcription.transcription]
-model = "base"
+model = "qwen3-asr-0.6b"
 
-[profiles.local-transcription.storage]
 ```
 
 Supported `api_format` values are:
@@ -640,7 +639,7 @@ Use `pipeline` when the input may require transcription before translation:
 ```bash
 sbake pipeline lecture.mp4 \
   --transcribe-language Auto \
-  --transcribe-model base \
+  --transcribe-model qwen3-asr-0.6b \
   --target-lang English \
   --output lecture.en.srt
 ```

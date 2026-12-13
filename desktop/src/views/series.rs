@@ -5,8 +5,16 @@ use subbake_app::{
     workspace::{EpisodeSource, JobRequest, Workspace as Series, WorkspaceSettings},
 };
 impl Workspace {
+    pub(super) fn top_row(&self) -> usize {
+        let s = self.scroll.0.borrow();
+        s.last_item_size.map_or(0, |item| {
+            (-s.base_handle.offset().y / item.item.height) as usize
+        })
+    }
     pub(super) fn persist(&mut self) {
         if let Some(s) = &mut self.series {
+            s.snapshot.left = self.left as u16;
+            s.snapshot.right = self.right as u16;
             s.snapshot.agent = self.agent;
             if let Err(e) = s.save() {
                 s.snapshot.queue.enabled = false;
@@ -18,6 +26,8 @@ impl Workspace {
         if let (Some(s), Some(c)) = (&mut self.series, &self.session.config) {
             let o = &c.overrides;
             s.settings = WorkspaceSettings {
+                version: Some(1),
+                speech: self.local.speech.clone(),
                 profile: c.profile.clone(),
                 source: o.translation.source_language.clone(),
                 target: o.translation.target_language.clone(),
@@ -28,8 +38,19 @@ impl Workspace {
         }
     }
     pub(super) fn attach(&mut self, s: Box<Series>, cx: &mut Context<Self>) {
+        self.local.speech = s.settings.speech.clone();
         self.checked.clear();
         self.queue_view = false;
+        self.left = if s.snapshot.left == 0 {
+            248.
+        } else {
+            f32::from(s.snapshot.left).clamp(224., 400.)
+        };
+        self.right = if s.snapshot.right == 0 {
+            400.
+        } else {
+            f32::from(s.snapshot.right).clamp(360., 580.)
+        };
         self.agent = s.snapshot.agent;
         if let Some(c) = &mut self.session.config {
             let o = &s.settings;
@@ -67,6 +88,9 @@ impl Workspace {
         else {
             return;
         };
+        if let Some(ix) = s.snapshot.scroll.get(&ep.id) {
+            self.scroll.scroll_to_item(*ix, gpui::ScrollStrategy::Top);
+        }
         let path = match &ep.source {
             Some(EpisodeSource::Subtitle(p)) => p,
             _ => match &ep.original {
@@ -148,6 +172,7 @@ impl Workspace {
         };
         ep.state = JobState::Running;
         let job = JobRequest {
+            speech: self.local.speech.clone(),
             root: s.root.clone(),
             episode: ep.clone(),
             settings,
@@ -314,7 +339,11 @@ impl Workspace {
                             .child(div().truncate().child(id.clone()))
                             .child(div().text_xs().text_color(t.muted).child(state))
                             .on_click(cx.listener(move |v, _, _, cx| {
+                                let top = v.top_row();
                                 if let Some(w) = &mut v.series {
+                                    if let Some(old) = w.snapshot.current.clone() {
+                                        w.snapshot.scroll.insert(old, top);
+                                    }
                                     w.snapshot.current = Some(id.clone());
                                     v.preview_episode(cx)
                                 }
@@ -381,7 +410,9 @@ impl Workspace {
         }
         let mut panel = column()
             .bg(t.panel)
-            .w(px(248.))
+            .relative()
+            .w(px(self.left))
+            .child(self.splitter(false, cx))
             .flex_none()
             .h_full()
             .p_3()

@@ -332,20 +332,43 @@ impl Workspace {
             .children(TABS.map(|(page, label)| {
                 button(t, label, label, idle)
                     .justify_start()
-                    .when(page == editor.page, |b| b.bg(t.tint).text_color(t.accent))
+                    .when(!self.local.page && page == editor.page, |b| {
+                        b.bg(t.tint).text_color(t.accent)
+                    })
                     .on_click(cx.listener(move |v, _, _, cx| {
                         if v.idle()
                             && let Some(editor) = &mut v.editor
                         {
                             v.menu = None;
                             v.session.reset_status();
+                            v.local.page = false;
                             editor.page = page;
                             editor.selected.clear();
                             editor.refresh(&v.session, cx);
                             cx.notify();
                         }
                     }))
-            }));
+            }))
+            .child(
+                button(t, "local-models", "Local Models", idle)
+                    .justify_start()
+                    .when(self.local.page, |b| b.bg(t.tint).text_color(t.accent))
+                    .on_click(cx.listener(|v, _, _, cx| {
+                        if v.idle() {
+                            v.local.page = true;
+                            v.run(
+                                Command::Models(
+                                    subbake_app::models::ModelAction::List,
+                                    String::new(),
+                                ),
+                                cx,
+                            );
+                        }
+                    })),
+            );
+        if self.local.page {
+            return panel.child(nav).child(self.local_models(cx));
+        }
         let testing = editor.page == Page::Test;
         let hint = match editor.page {
             Page::Backends => {

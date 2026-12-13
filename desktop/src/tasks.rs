@@ -3,6 +3,7 @@ use crate::state::{Configuration, Document};
 use async_channel::{Receiver, Sender};
 use std::path::PathBuf;
 use std::sync::Arc;
+use subbake_app::models::{ModelAction, ModelInstallState};
 use subbake_app::{
     AppError, AppResult, CancellationToken, ProgressEvent, ProgressSink, QualityGate, TaskContext,
     configuration::{self, ResolvedSettings, SettingsEdit},
@@ -12,6 +13,11 @@ use subbake_app::{
 };
 
 pub enum Command {
+    Models(ModelAction, String),
+    Media(
+        PathBuf,
+        Box<subbake_app::transcription::TranscriptionSettings>,
+    ),
     Load,
     Episode(Box<subbake_app::workspace::JobRequest>),
     Open(PathBuf),
@@ -21,6 +27,8 @@ pub enum Command {
 }
 
 pub enum Outcome {
+    Models(Vec<ModelInstallState>),
+    Transcribed(Box<Document>, bool),
     Series(Box<subbake_app::workspace::Workspace>),
     Episode(PathBuf, Box<TranslationResult>),
     Config(Box<Configuration>),
@@ -33,6 +41,13 @@ pub enum Outcome {
 impl Command {
     fn label(&self) -> &'static str {
         match self {
+            Self::Models(action, _) => match action {
+                ModelAction::Install => "Installing model",
+                ModelAction::Verify => "Verifying model",
+                ModelAction::List => "Checking models",
+                ModelAction::Uninstall => "Removing model",
+            },
+            Self::Media(..) => "Transcribing",
             Self::Load => "Loading settings",
             Self::Episode(_) => "Processing episode",
             Self::Open(_) => "Checking subtitles",
@@ -45,6 +60,29 @@ impl Command {
     pub fn execute(self, cx: &TaskContext) -> AppResult<Outcome> {
         cx.cancellation.check()?;
         match self {
+            Self::Models(action, name) => Ok(Outcome::Models(subbake_app::models::manage(
+                action, &name, cx,
+            )?)),
+            Self::Media(path, settings) => {
+                let output = path.with_extension("source.srt");
+                let result = subbake_app::transcription::transcribe(
+                    subbake_app::transcription::TranscriptionRequest {
+                        media_path: path,
+                        output_path: Some(output),
+                        overwrite: false,
+                        settings: *settings,
+                    },
+                    QualityGate::Never,
+                    cx,
+                )?;
+                let Outcome::Opened(doc) = Command::Open(result.output_path).execute(cx)? else {
+                    return Err(AppError::invalid_input("Invalid transcript"));
+                };
+                Ok(Outcome::Transcribed(
+                    doc,
+                    result.report.fallback_count() > 0,
+                ))
+            }
             Self::Load => {
                 let path = configuration::config_path()?;
                 let file = configuration::load(&path)?;

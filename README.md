@@ -46,7 +46,7 @@ cargo install --path crates/subbake-cli --no-default-features
 
 ### Linux 桌面端（预览）
 
-桌面端支持单文件预览、离线质检、模型配置、自动保存和原译文对照。按[桌面端构建说明](docs/desktop.md)安装系统依赖后，在仓库根目录执行以下命令。桌面端有独立的工具链和锁文件。
+桌面端支持单文件预览、离线质检、模型配置、剧集队列和 Agent 审批。用 Ctrl+Shift+O 打开剧集目录，Ctrl+B 切换剧集栏，Ctrl+J 打开 Agent。按[桌面端构建说明](docs/desktop.md)安装系统依赖后，在仓库根目录执行以下命令。桌面端有独立的工具链和锁文件。
 
 ```bash
 cd desktop
@@ -71,7 +71,7 @@ sbake models install qwen3-forced-aligner-0.6b
 
 # 转写音视频，或在转写后继续翻译
 sbake transcribe interview.mp4 --model qwen3-asr-0.6b
-sbake pipeline interview.mp4 --transcribe-model base --target-lang Chinese
+sbake pipeline interview.mp4 --model qwen3-asr-0.6b --target-lang Chinese
 
 # 检查字幕时间轴与可读性
 sbake qa episode.srt
@@ -80,6 +80,8 @@ sbake qa episode.srt
 `translate` 只处理字幕、文本文件或媒体中的文本字幕轨，不会隐式转写音视频。需要语音识别时请使用 `transcribe` 或 `pipeline`。完整参数可通过 `sbake --help` 和 `sbake <COMMAND> --help` 查看。
 
 ## 配置
+
+旧版 v3 配置可用 `sbake config migrate --config PATH` 升级。迁移会先备份原文件，不会自动下载模型。
 
 SubBake 默认读取 `~/.config/subbake/config.toml`，也会识别当前目录中的 `subbake.toml` 或 `.subbake.toml`。下面是一份最小配置示例：
 

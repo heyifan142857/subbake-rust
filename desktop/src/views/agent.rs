@@ -347,7 +347,7 @@ impl Workspace {
             body = body.child(div().text_color(t.accent).child(chat.activity.clone()));
         }
         let mut panel = column()
-            .w(px(400.))
+            .w(px(self.right))
             .h_full()
             .flex_none()
             .border_l_1()

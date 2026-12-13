@@ -54,6 +54,8 @@ pub struct Episode {
 #[derive(Clone, Default, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WorkspaceSettings {
+    pub version: Option<u32>,
+    pub speech: SpeechOptions,
     pub profile: Option<String>,
     pub source: Option<String>,
     pub target: Option<String>,
@@ -215,7 +217,10 @@ impl Workspace {
         rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive)
             .map_err(|_| invalid("Workspace already open"))?;
         let mut snapshot: WorkspaceSnapshot = read(&dir.join("workspace-state.json"))?;
-        let settings = read(&dir.join("workspace.toml"))?;
+        let settings: WorkspaceSettings = read(&dir.join("workspace.toml"))?;
+        if settings.version.is_some_and(|v| v != 1) {
+            return Err(invalid("Unsupported workspace version"));
+        }
         let mut files = Vec::new();
         discover(&root, &root, &mut files, cx)?;
         files.sort();
@@ -326,7 +331,26 @@ impl Workspace {
         )
     }
 }
+#[derive(Default, Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SpeechOptions {
+    pub model: Option<String>,
+    pub device: Option<String>,
+    pub approximate: bool,
+}
+impl SpeechOptions {
+    pub fn apply(&self, s: &mut crate::transcription::TranscriptionSettings) {
+        if let Some(model) = &self.model {
+            s.model = Some(model.clone());
+        }
+        if let Some(device) = &self.device {
+            s.device = device.clone();
+        }
+        s.approximate = self.approximate;
+    }
+}
 pub struct JobRequest {
+    pub speech: SpeechOptions,
     pub root: PathBuf,
     pub episode: Episode,
     pub settings: ResolvedSettings,
@@ -355,6 +379,13 @@ impl JobRequest {
             .join(".subbake")
             .join(format!("season-{}", self.episode.season));
         self.settings.storage.runtime_dir = Some(runtime.clone());
+        let glossary = self
+            .root
+            .join(".subbake/glossary")
+            .join(format!("season-{}.json", self.episode.season));
+        if glossary.is_file() && glossary.canonicalize()?.starts_with(&self.root) {
+            self.settings.storage.glossary_path = Some(glossary);
+        }
         let original = match source {
             EpisodeSource::Subtitle(_) => input,
             track => {
@@ -396,7 +427,7 @@ impl JobRequest {
                 if audio {
                     let mut settings = crate::transcription::TranscriptionSettings::default();
                     crate::transcription::apply_asr_configuration(&mut settings, &self.settings);
-                    settings.language = Some(self.settings.translation.source_language.clone());
+                    self.speech.apply(&mut settings);
                     crate::transcription::transcribe(
                         crate::transcription::TranscriptionRequest {
                             media_path: extracted,

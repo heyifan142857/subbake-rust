@@ -1,8 +1,6 @@
 # SubBake Studio
 
-`sbake-gui` is a single-file subtitle workspace for Linux on Wayland and X11.
-The [CLI](usage.md) handles batch translation, transcription, editing and live
-Agent sessions.
+`sbake-gui` runs on Linux with Wayland or X11. Open a subtitle, media file or series folder.
 
 ## Build and run
 
@@ -71,13 +69,36 @@ launch.
 5. Review the read-only comparison and output issues, then use **Show in folder**
    to locate the saved file.
 
-**Agent** or Ctrl+J toggles a sample conversation. Select **Preview two edits**
-to see a sample diff. The preview has no access to your document, sends no
-requests and cannot approve or write changes.
+## Series folders
+
+Use **Open Folder**, Ctrl+Shift+O or `sbake-gui /path/to/series`.
+Ctrl+B toggles the episode browser. Drag the inner edge to resize either panel.
+Select an episode to preview it. Select a specific source for ambiguous entries.
+An external subtitle takes precedence over an embedded text track and audio.
+Bitmap tracks require a separate OCR workflow. An audio choice runs local ASR.
+
+Select **Current**, **Selected**, **Season** or **All** to start processing.
+**Pause** stops dispatch after the current episode. **Translation queue**
+shows pending order, failed jobs and retry controls. Reopen the same folder
+and choose **Resume** after an interruption. The folder is locked for writing
+while open. State and preferences live in `.subbake`. Outputs go to
+`SubBake Output/Season NN`. Existing results are protected.
+Season jobs share the runtime glossary and translation memory. A local
+`.subbake/glossary/season-1.json` can override the season 1 glossary.
+
+## Agent
+
+Ctrl+J opens or hides the Agent. Select a profile in the composer. **Context**
+attaches the current file path and selected cue when sending. The Agent uses
+the folder or single file's parent as its project root. History and undo use
+the same session store and file checks as the terminal. Mutations go through
+plan mode. Review patch lines and action summaries before approving. Pause
+translation and let the active task finish before approving writes or undoing.
+A changed target invalidates the pending review. A live profile can incur charges.
 
 ## Settings
 
-Open the gear menu to edit the shared v3 TOML file or switch themes. The app
+Open the gear menu to edit the shared v4 TOML file or switch themes. The app
 checks the user configuration directory first (`$XDG_CONFIG_HOME/subbake/config.toml`
 or `~/.config/subbake/config.toml`), then `subbake.toml` and `.subbake.toml`
 in the launch directory. The first save creates the user file if none exists.
@@ -94,6 +115,10 @@ and select **Reload settings**.
 - **Preferences** sets global or per-profile languages, strategy, concurrency,
   caching and resume behavior. Examples include `Auto` for the source, `en`
   and `zh-Hans`.
+- **Local Models** lists Qwen snapshots and offers installation, verification,
+  removal of managed snapshots, device selection and approximate timing.
+  See [runtime setup](usage.md#local-speech-models). Opening a media file
+  transcribes it to a sibling `.source.srt` before translation.
 - **Connection test** checks the saved translator. A live request may incur charges.
 
 ## Architecture and checks

@@ -1,4 +1,5 @@
 mod agent;
+mod models;
 mod preview;
 mod series;
 use crate::components::{icon, tool};
@@ -22,6 +23,10 @@ pub struct Workspace {
     preview_id: u64,
     queue_view: bool,
     checked: std::collections::BTreeSet<String>,
+    drag: Option<bool>,
+    left: f32,
+    right: f32,
+    local: models::Local,
     session: Session,
     focus: FocusHandle,
     theme: Theme,
@@ -50,6 +55,10 @@ impl Workspace {
                 preview_id: 0,
                 queue_view: false,
                 checked: Default::default(),
+                drag: None,
+                left: 248.,
+                right: 400.,
+                local: Default::default(),
                 session: Session::default(),
                 focus,
                 theme: Theme::new(true),
@@ -73,6 +82,12 @@ impl Workspace {
         let weak = view.downgrade();
         window.on_window_should_close(cx, move |_, cx| {
             weak.update(cx, |view, cx| {
+                let top = view.top_row();
+                if let Some(s) = &mut view.series
+                    && let Some(id) = s.snapshot.current.clone()
+                {
+                    s.snapshot.scroll.insert(id, top);
+                }
                 view.persist();
                 if let Some(cancel) = &view.chat.cancel {
                     cancel.cancel();
@@ -111,6 +126,17 @@ impl Workspace {
         let episode = matches!(command, Command::Episode(_));
         let loading = matches!(command, Command::Load);
         cx.notify();
+        let command = match command {
+            Command::Open(path) if models::is_media(&path) && path.is_file() => {
+                let mut settings = subbake_app::transcription::TranscriptionSettings::default();
+                if let Some(Ok(c)) = self.session.config.as_ref().map(|c| c.settings()) {
+                    subbake_app::transcription::apply_asr_configuration(&mut settings, &c)
+                }
+                self.local.speech.apply(&mut settings);
+                Command::Media(path, Box::new(settings))
+            }
+            other => other,
+        };
         let (active, updates) = match Active::start(id, command) {
             Ok(pair) => pair,
             Err(error) => {
@@ -172,6 +198,21 @@ impl Workspace {
     fn finish(&mut self, outcome: Outcome, loading: bool, cx: &mut Context<Self>) {
         let session = &mut self.session;
         match outcome {
+            Outcome::Models(models) => {
+                self.local.items = models;
+                session.message = Some("Model status updated".into());
+            }
+            Outcome::Transcribed(doc, coarse) => {
+                self.finish(Outcome::Opened(doc), false, cx);
+                self.session.message = Some(
+                    if coarse {
+                        "Transcript saved · Approximate timing"
+                    } else {
+                        "Transcript saved · Aligned"
+                    }
+                    .into(),
+                );
+            }
             Outcome::Series(series) => {
                 self.chat = agent::Chat::new(cx);
                 self.attach(series, cx)
@@ -450,7 +491,7 @@ impl Workspace {
                     .on_click(move |_, _, cx| cx.reveal_path(&path)),
             );
         }
-        if self.editor.is_none() && s.document.is_some() {
+        if self.editor.is_none() && (s.document.is_some() || self.series.is_some()) {
             bar = bar
                 .child(
                     tool(t, "options")
@@ -468,6 +509,21 @@ impl Workspace {
         }
         bar
     }
+    fn splitter(&self, right: bool, cx: &Context<Self>) -> Div {
+        div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .w(px(6.))
+            .when(right, |d| d.left_0())
+            .when(!right, |d| d.right_0())
+            .cursor(gpui::CursorStyle::ResizeColumn)
+            .hover(|d| d.bg(self.theme.tint))
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(move |v, _, _, _| v.drag = Some(right)),
+            )
+    }
     fn toggle_agent(&mut self, cx: &mut Context<Self>) {
         if self.editor.is_none() {
             self.agent = !self.agent;
@@ -483,11 +539,18 @@ impl Render for Workspace {
         let t = self.theme;
         let idle = self.idle();
         let editing = self.editor.is_some();
-        let drawer =
-            window.viewport_size().width < px(if self.series.is_some() { 1398. } else { 1150. });
+        let drawer = window.viewport_size().width
+            < px(740.
+                + self.right
+                + if self.series.as_ref().is_some_and(|s| !s.snapshot.collapsed) {
+                    self.left
+                } else {
+                    0.
+                });
         let drawer_height = window.viewport_size().height - px(74.);
         let agent = self.agent && !editing;
-        let options = self.options && !editing && self.session.document.is_some();
+        let options =
+            self.options && !editing && (self.session.document.is_some() || self.series.is_some());
         let workspace = column()
             .flex_1()
             .min_w_0()
@@ -591,6 +654,7 @@ impl Render for Workspace {
                                 view.menu = None;
                                 view.session.reset_status();
                                 view.focus.focus(window, cx);
+                                view.local.page = false;
                                 view.editor = if view.editor.is_some() {
                                     None
                                 } else {
@@ -610,13 +674,13 @@ impl Render for Workspace {
                     .relative()
                     .when(
                         self.series.as_ref().is_some_and(|s| !s.snapshot.collapsed)
-                            && window.viewport_size().width >= px(900.),
+                            && window.viewport_size().width >= px(640. + self.left),
                         |el| el.child(self.browser(cx)),
                     )
                     .child(self.preview_panel(cx))
                     .when(
                         self.series.as_ref().is_some_and(|s| !s.snapshot.collapsed)
-                            && window.viewport_size().width < px(900.),
+                            && window.viewport_size().width < px(640. + self.left),
                         |el| {
                             el.child(
                                 self.browser(cx)
@@ -650,6 +714,29 @@ impl Render for Workspace {
             .text_color(t.text)
             .text_sm()
             .track_focus(&self.focus)
+            .on_mouse_move(cx.listener(|v, e: &gpui::MouseMoveEvent, window, cx| {
+                if let Some(right) = v.drag {
+                    if e.pressed_button != Some(gpui::MouseButton::Left) {
+                        v.drag = None;
+                        return;
+                    }
+                    if right {
+                        v.right = f32::from(window.viewport_size().width - e.position.x)
+                            .clamp(360., 580.);
+                    } else {
+                        v.left = f32::from(e.position.x).clamp(224., 400.)
+                    }
+                    cx.notify()
+                }
+            }))
+            .on_mouse_up(
+                gpui::MouseButton::Left,
+                cx.listener(|v, _, _, _| {
+                    if v.drag.take().is_some() {
+                        v.persist();
+                    }
+                }),
+            )
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, _, cx| {
                 let key = &event.keystroke;
                 if key.key == "j" && (key.modifiers.control || key.modifiers.platform) {
@@ -684,9 +771,14 @@ impl Render for Workspace {
             }))
             .child(workspace)
             .when(agent, |el| {
-                el.child(self.agent_panel(cx).when(drawer, |p| {
-                    p.absolute().right_0().top_0().h(drawer_height).occlude()
-                }))
+                el.child(
+                    self.agent_panel(cx)
+                        .relative()
+                        .child(self.splitter(true, cx))
+                        .when(drawer, |p| {
+                            p.absolute().right_0().top_0().h(drawer_height).occlude()
+                        }),
+                )
             })
     }
 }

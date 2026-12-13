@@ -57,7 +57,7 @@ impl TranslationOptionGroup {
             "--source-lang" => {
                 overrides.translation.source_language = Some(required_value(args, index, option)?)
             }
-            "--target-lang" => {
+            "--target-lang" | "--target" => {
                 overrides.translation.target_language = Some(required_value(args, index, option)?)
             }
             "--subtitle-stream" => {

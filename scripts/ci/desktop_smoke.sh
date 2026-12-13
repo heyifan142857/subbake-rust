@@ -19,6 +19,12 @@ unset WAYLAND_DISPLAY WAYLAND_SOCKET XDG_SESSION_TYPE
 export HOME="$scratch" XDG_CONFIG_HOME="$scratch/.config" XDG_RUNTIME_DIR="$scratch"
 cd "$scratch"
 cp "$root/sample.srt" .
+input=sample.srt
+if [[ "${2:-}" == series ]]; then
+    mkdir -p "Series/Season 01"
+    cp sample.srt "Series/Season 01/E01.en.srt"
+    input=Series
+fi
 printf 'version = 4\n[defaults.backend]\nid = "mock"\nmodel = "mock-zh"\n' > subbake.toml
 if [[ "${1:-x11}" == wayland ]]; then
     # Nest Weston in Xvfb to provide a keyboard seat. Only the compositor and
@@ -35,17 +41,27 @@ if [[ "${1:-x11}" == wayland ]]; then
     # Weston is the only X11 client on this dedicated display.
     window="$(xdotool mousemove 320 300 getmouselocation --shell | sed -n 's/^WINDOW=//p')"
     echo "Weston window $window"
-    env -u DISPLAY WAYLAND_DISPLAY=wayland-test "$root/desktop/target/debug/sbake-gui" sample.srt &
+    env -u DISPLAY WAYLAND_DISPLAY=wayland-test "$root/desktop/target/debug/sbake-gui" "$input" &
     app=$!
 else
-    "$root/desktop/target/debug/sbake-gui" sample.srt &
+    "$root/desktop/target/debug/sbake-gui" "$input" &
     app=$!
     window="$(timeout 30 xdotool search --sync --onlyvisible --name '^SubBake$' | head -n1)"
 fi
 xdotool windowfocus "$window"
 for _ in {1..60}; do
     kill -0 "$app"
-    if [[ -s sample.translated.srt ]]; then
+    if [[ "$input" == Series ]]; then
+        output="$(find Series -type f -name 'S01E01.*.srt' -print -quit)"
+        if [[ -s "$output" ]] && grep -q Completed Series/.subbake/workspace-state.json; then
+            grep -Fq '[MOCK-ZH-HANS]' "$output"
+            cmp "$root/sample.srt" "Series/Season 01/E01.en.srt"
+            xdotool key ctrl+b ctrl+j
+            sleep 0.25
+            kill -0 "$app"
+            exit 0
+        fi
+    elif [[ -s sample.translated.srt ]]; then
         grep -Fq '[MOCK-ZH-HANS]' sample.translated.srt
         cmp "$root/sample.srt" sample.srt
         exit 0

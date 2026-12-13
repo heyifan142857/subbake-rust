@@ -16,6 +16,31 @@ impl Workspace {
         let t = self.theme;
         let panel = column().flex_1().min_w_0().bg(t.bg);
         let Some(doc) = &self.session.document else {
+            if let Some(s) = &self.series {
+                let current = s
+                    .snapshot
+                    .episodes
+                    .iter()
+                    .find(|e| Some(&e.id) == s.snapshot.current.as_ref());
+                let mut empty = panel.items_center().justify_center().gap_4();
+                if let Some(ep) = current {
+                    empty = empty.child(div().text_2xl().child(ep.id.clone()));
+                    if let Some(source) = &ep.source {
+                        empty = empty.child(div().text_color(t.muted).child(source.label()));
+                        if matches!(source, subbake_app::workspace::EpisodeSource::Audio(..)) {
+                            empty = empty.child(
+                                "Transcribe locally, then translate with the current profile.",
+                            );
+                        }
+                        return empty.child(
+                            primary(t, "translate-current", "Process episode", self.idle())
+                                .on_click(cx.listener(|v, _, _, cx| v.enqueue("Current", cx))),
+                        );
+                    }
+                    return empty.child("Needs attention · Select a source in Episodes.");
+                }
+                return empty.child("No episodes found in this folder.");
+            }
             let bars = [
                 8., 18., 34., 16., 26., 46., 25., 12., 34., 56., 33., 18., 29., 12., 22., 8.,
             ];
@@ -32,7 +57,7 @@ impl Workspace {
                     div()
                         .text_2xl()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child("Drop a subtitle file here"),
+                        .child("Drop a subtitle, media file or folder here"),
                 )
                 .child(
                     div()
