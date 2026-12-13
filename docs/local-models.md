@@ -58,3 +58,22 @@ with trailing spaces. On the same 96 s English waveform, Qwen 0.6B on CPU
 returned 32 sentence cues for the 16 announcements in 26.2 s, with zero
 fallbacks, QA errors or warnings. Music and overlapping dialogue still
 need separate evaluation.
+
+## Protected Hy-MT2 rerun
+
+Build the layout probe with `cargo build --locked -p subbake-app --example layout_probe`.
+Append `--layout target/debug/examples/layout_probe` to the benchmark command.
+Repeat with `--dialogue` and a separate output path for the eight-cue
+Duck and Cover fixture. The Rust probe keeps ASS overrides, HTML tags and
+line breaks out of inference and rejects missing spans or new tags.
+
+All 300 synthetic cues retained their layout and IDs with no empty output.
+CPU measurements were 0.62 s startup, 76.20 s inference, 2,324 generated
+tokens (30.5 tokens/s, 236 cues/min), 397.62 CPU seconds and 2,197,812 KiB
+peak RSS. Terminology matches were 100/100, 96/100 and 78/100 respectively.
+QA found no warnings or errors. The three chrF scores were 0.470, 0.433 and
+0.720. The separate film check exposed a serious mistranslation of
+“Duck and cover!” as “卧底并隐蔽！” and broken syntax across lines.
+The local translation backend remains disabled. Future evaluation should
+preserve sentence context across styled spans and test independent dialogue
+references before enabling it.
