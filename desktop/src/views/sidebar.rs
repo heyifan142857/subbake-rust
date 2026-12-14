@@ -1,5 +1,5 @@
 use super::*;
-pub(super) const WIDTH: f32 = 336.;
+
 use crate::state::{Configuration, MODES};
 
 const LANGUAGES: &[&str] = &[
@@ -120,7 +120,7 @@ impl Workspace {
     pub(super) fn sidebar(&self, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let panel = column()
-            .w(px(WIDTH))
+            .w(px(self.right))
             .bg(t.panel)
             .flex_none()
             .border_l_1()
@@ -262,22 +262,126 @@ impl Workspace {
         panel.child(fields)
     }
 
-    pub(super) fn translate_button(&self, cx: &Context<Self>) -> impl IntoElement {
-        let ready = self.can_translate();
+    pub(super) fn translate_button(&self, width: f32, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let running = self.active.as_ref().filter(|a| a.translation);
         let settings = self.session.config.as_ref().and_then(|c| c.settings().ok());
-        let label = match settings.as_ref() {
-            Some(s) if s.translation.dry_run => "Dry run",
-            Some(s) if s.backend.id.eq_ignore_ascii_case("mock") => "Mock translate",
-            _ => "Translate",
+        let ready = self.can_translate() && settings.is_some();
+        let mock = settings
+            .as_ref()
+            .is_some_and(|s| s.backend.id.eq_ignore_ascii_case("mock"));
+        let dry = settings.as_ref().is_some_and(|s| s.translation.dry_run);
+        let label = if running.is_some() {
+            "Cancel"
+        } else if dry {
+            "Dry run"
+        } else if mock {
+            "Mock translate"
+        } else {
+            "Translate"
         };
-        primary(self.theme, "translate", label, ready && settings.is_some())
-            .h(px(28.))
-            .px_5()
-            .when(ready && settings.is_some(), |el| {
-                el.on_click(cx.listener(|v, _, _, cx| v.translate(cx)))
-            })
+        let color = if running.is_some() {
+            t.danger
+        } else {
+            t.accent
+        };
+        let shortcut = if running.is_some() {
+            "Esc"
+        } else {
+            "Ctrl Enter"
+        };
+        let mut controls = row().flex_none().gap_px().rounded_md().bg(t.tint).child(
+            tool(t, "translate")
+                .h(px(27.))
+                .gap_1()
+                .text_xs()
+                .text_color(color)
+                .child(icon(if running.is_some() { "stop" } else { "play" }, color).size(px(15.)))
+                .when(width >= 820. || mock || dry, |d| d.child(label))
+                .tooltip(move |_, cx| {
+                    cx.new(|_| dock::Hint(t, format!("{label}  ·  {shortcut}")))
+                        .into()
+                })
+                .when(running.map_or(ready, |a| !a.cancelling), |d| {
+                    d.on_click(cx.listener(|v, _, _, cx| {
+                        v.menu = None;
+                        if let Some(a) = v.active.as_mut().filter(|a| a.translation) {
+                            a.cancel();
+                            cx.notify()
+                        } else if v.idle() {
+                            v.translate(cx)
+                        }
+                    }))
+                })
+                .when(!ready && running.is_none(), |d| d.opacity(0.5)),
+        );
+        if running.is_none() {
+            let was_open = self.menu == Some("translate");
+            controls = controls.child(div().w(px(1.)).h(px(15.)).bg(t.line)).child(
+                tool(t, "translation-menu")
+                    .px_1()
+                    .h(px(27.))
+                    .child(icon("down", t.accent).size(px(14.)))
+                    .on_click(cx.listener(move |v, _, _, cx| {
+                        v.menu = if was_open { None } else { Some("translate") };
+                        cx.notify()
+                    })),
+            );
+        }
+        controls
     }
-
+    pub(super) fn translation_menu(&self, cx: &Context<Self>) -> impl IntoElement {
+        let t = self.theme;
+        let mut panel = column()
+            .id("translation-actions")
+            .absolute()
+            .top(px(73.))
+            .right(px(12.))
+            .w(px(218.))
+            .occlude()
+            .p_1()
+            .rounded_md()
+            .shadow_lg()
+            .bg(t.panel)
+            .border_1()
+            .border_color(t.line)
+            .on_mouse_down_out(cx.listener(|v, _, _, cx| {
+                v.menu = None;
+                cx.notify()
+            }));
+        for (scope, label) in [
+            ("Current", "Translate current file"),
+            ("Selected", "Translate selected episodes"),
+            ("Season", "Translate current season"),
+            ("All", "Translate all unfinished"),
+            ("Options", "Translation options"),
+        ] {
+            if self.series.is_none() && !matches!(scope, "Current" | "Options") {
+                continue;
+            }
+            let enabled = scope == "Options"
+                || self.can_translate() && (scope != "Selected" || !self.checked.is_empty());
+            panel = panel.child(
+                tool(t, label)
+                    .h(px(31.))
+                    .text_xs()
+                    .child(label)
+                    .when(!enabled, |d| d.opacity(0.45))
+                    .when(enabled, |d| {
+                        d.on_click(cx.listener(move |v, _, _, cx| {
+                            v.menu = None;
+                            match scope {
+                                "Options" => v.toggle_options(cx),
+                                "Current" => v.translate(cx),
+                                _ => v.enqueue(scope, cx),
+                            }
+                            cx.notify()
+                        }))
+                    }),
+            );
+        }
+        panel
+    }
     fn can_translate(&self) -> bool {
         self.idle()
             && self.editor.is_none()

@@ -184,6 +184,7 @@ pub struct Active {
     pub label: &'static str,
     token: CancellationToken,
     pub cancelling: bool,
+    pub translation: bool,
     pub progress: Option<ProgressEvent>,
 }
 
@@ -191,6 +192,7 @@ impl Active {
     pub fn start(id: u64, command: Command) -> std::io::Result<(Self, Receiver<Update>)> {
         let token = CancellationToken::default();
         let label = command.label();
+        let translation = matches!(command, Command::Episode(_) | Command::Translate(_));
         let (tx, rx) = async_channel::bounded(1);
         // Capture the guard before dispatch so immediate cancellation is observed.
         let context = TaskContext {
@@ -208,6 +210,7 @@ impl Active {
                 id,
                 label,
                 token,
+                translation,
                 cancelling: false,
                 progress: None,
             },

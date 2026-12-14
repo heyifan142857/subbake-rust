@@ -14,7 +14,7 @@ struct SegmentRow<'a> {
 impl Workspace {
     pub(super) fn preview_panel(&self, width: f32, cx: &Context<Self>) -> Div {
         let t = self.theme;
-        let panel = column().flex_1().min_w_0().bg(t.bg);
+        let panel = column().relative().flex_1().min_h_0().min_w_0().bg(t.bg);
         let Some(doc) = &self.session.document else {
             if self.series.is_some() {
                 return panel
@@ -50,7 +50,7 @@ impl Workspace {
                 .border_b_2()
                 .border_color(if active { t.accent } else { t.bg })
                 .child(icon(kind, color))
-                .child(name)
+                .when(width >= 450., |d| d.child(name))
                 .child(
                     div()
                         .rounded(px(t.radius * 0.7))
@@ -64,6 +64,8 @@ impl Workspace {
         let tabs = row()
             .px_5()
             .gap_4()
+            .when(width < 600., |d| d.gap_1().px_2())
+            .overflow_hidden()
             .flex_none()
             .border_b_1()
             .border_color(t.line)
@@ -87,7 +89,7 @@ impl Workspace {
             .when_some(
                 self.session.config.as_ref().and_then(|c| c.settings().ok()),
                 |el, s| {
-                    if width < 640. {
+                    if width < 820. {
                         return el;
                     }
                     let opts = s.translation;
@@ -112,7 +114,7 @@ impl Workspace {
                     )
                 },
             );
-        let mut panel = panel.child(tabs);
+        let mut panel = panel.child(tabs.child(self.translate_button(width, cx)));
         if self.issues {
             if count == 0 {
                 return panel.child(div().p_6().text_color(t.accent).child("No issues found"));

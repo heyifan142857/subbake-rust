@@ -83,7 +83,7 @@ stored locally in `$XDG_STATE_HOME/subbake/studio.json` (default
 Use the bottom-left button to open a folder or toggle the project tree.
 The right end of the status bar contains Terminal, Translation options and
 Agent. An amber icon means the panel is open, even when it has no keyboard
-focus. Options and Agent share the right side. The terminal opens below
+focus. Options and Agent share one resizable right dock. Switching between them keeps its width and skips the slide animation. The terminal opens below
 the subtitle editor and can stay open alongside either panel.
 
 Press **Ctrl + grave accent** or click the terminal icon to start a local
@@ -107,7 +107,9 @@ Only run commands you trust. No command is sent on opening a directory.
 2. Click the sliders icon for **Translation options** to select a profile, languages, translation mode, bilingual
    output and destination. Switching profiles resets temporary overrides.
    Mock translation adds a marker to the original text.
-3. Click the translation button or press Ctrl+Enter. The bottom bar shows
+3. Press the play button at the right of the subtitle toolbar or Ctrl+Enter.
+   The adjacent arrow offers file, selection, season and unfinished episode
+   scopes. During translation the play button becomes a stop button. The bottom bar shows
    progress when available. Press Esc to request cancellation. Closing the
    window during a job waits for the worker to finish. Cancellation cannot
    retract requests already sent to a provider.
@@ -123,7 +125,7 @@ Only run commands you trust. No command is sent on opening a directory.
 Use **Open folder**, Ctrl+Shift+O or `sbake-gui /path/to/series`.
 Ctrl+B toggles the sidebar. Drag the inner edge to resize either panel.
 Opening a folder shows a collapsible **Files** tree in the left sidebar.
-The center stays empty until you open a file. Select **Episodes** for
+All subdirectories start collapsed. The center stays empty until you open a file. Select **Episodes** for
 source and season controls or **Queue** to review jobs.
 
 Select a subtitle in the tree or press Ctrl+P to open a tab. Selecting the

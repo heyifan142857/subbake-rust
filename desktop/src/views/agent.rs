@@ -324,32 +324,46 @@ impl Workspace {
         let t = self.theme;
         let chat = &self.chat;
         let idle = chat.cancel.is_none();
+        let compact = self.right < 365.;
         let mut header = row()
             .gap_2()
             .flex_none()
             .border_b_1()
             .border_color(t.line)
             .p_3()
+            .when(compact, |d| d.p_1().gap_1())
             .child(icon("star", t.accent))
             .child(
                 div()
                     .flex_1()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("Agent"),
+                    .when(self.right > 225., |d| d.child("Agent")),
             );
         for (k, label) in [("plus", "New"), ("hist", "History"), ("undo", "Undo")] {
-            header = header.child(button(t, k, label, idle).on_click(cx.listener(
-                move |v, _, _, cx| {
-                    v.turn(
-                        match k {
-                            "plus" => Action::New,
-                            "hist" => Action::History,
-                            _ => Action::Undo,
-                        },
-                        cx,
-                    )
-                },
-            )));
+            let action = if compact {
+                tool(t, k)
+                    .size(px(27.))
+                    .px_0()
+                    .justify_center()
+                    .child(icon(k, t.muted).size(px(15.)))
+                    .tooltip(move |_, cx| cx.new(|_| dock::Hint(t, label.into())).into())
+                    .when(!idle, |d| d.opacity(0.4))
+            } else {
+                button(t, k, label, idle)
+            };
+            header = header.child(action.on_click(cx.listener(move |v, _, _, cx| {
+                if !idle {
+                    return;
+                }
+                v.turn(
+                    match k {
+                        "plus" => Action::New,
+                        "hist" => Action::History,
+                        _ => Action::Undo,
+                    },
+                    cx,
+                )
+            })));
         }
         header = header.child(
             tool(t, "close-agent")
@@ -585,19 +599,28 @@ impl Workspace {
             column()
                 .m_3()
                 .p_3()
+                .when(compact, |d| d.m_1().p_1())
                 .gap_2()
                 .rounded(px(t.radius * 1.25))
                 .bg(t.raised)
                 .when(mock, |p| {
                     p.child(
-                        button(t, "agent-config", "Mock · Configure a model", true).on_click(
-                            cx.listener(|v, _, _, cx| {
-                                if v.idle() {
-                                    v.editor = Some(Editor::new(&v.session, cx));
-                                    cx.notify()
-                                }
-                            }),
-                        ),
+                        button(
+                            t,
+                            "agent-config",
+                            if compact {
+                                "Mock · Configure"
+                            } else {
+                                "Mock · Configure a model"
+                            },
+                            true,
+                        )
+                        .on_click(cx.listener(|v, _, _, cx| {
+                            if v.idle() {
+                                v.editor = Some(Editor::new(&v.session, cx));
+                                cx.notify()
+                            }
+                        })),
                     )
                 })
                 .child(
@@ -610,6 +633,7 @@ impl Workspace {
                 .child(
                     row()
                         .gap_1()
+                        .flex_wrap()
                         .child(button(t, "mention", "@", true).on_click(cx.listener(
                             |v, _, _, cx| {
                                 v.chat.mentions = !v.chat.mentions;

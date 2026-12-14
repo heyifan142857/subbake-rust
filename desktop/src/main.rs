@@ -20,7 +20,7 @@ fn main() {
             window_decorations: Some(gpui::WindowDecorations::Client),
             app_id: Some("subbake".into()),
             window_bounds: Some(WindowBounds::Windowed(bounds)),
-            window_min_size: Some(size(px(800.), px(540.))),
+
             titlebar: Some(TitlebarOptions {
                 title: Some("SubBake".into()),
                 ..Default::default()

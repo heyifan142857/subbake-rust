@@ -56,12 +56,12 @@ impl Workspace {
         self.left = if s.snapshot.left == 0 {
             248.
         } else {
-            f32::from(s.snapshot.left).clamp(224., 400.)
+            f32::from(s.snapshot.left)
         };
         self.right = if s.snapshot.right == 0 {
             400.
         } else {
-            f32::from(s.snapshot.right).clamp(360., 580.)
+            f32::from(s.snapshot.right)
         };
         self.agent = s.snapshot.agent;
         if let Some(c) = &mut self.session.config {

@@ -8,6 +8,9 @@ pub(super) struct Reveal {
     last: Option<Instant>,
 }
 impl Reveal {
+    pub fn visible(&self) -> bool {
+        self.value > 0.
+    }
     pub(super) fn update(&mut self, open: bool, animate: bool, w: &mut Window) -> f32 {
         let now = Instant::now();
         let step = if animate {
@@ -303,57 +306,55 @@ impl Workspace {
                 v.prefs.motion = !v.prefs.motion;
                 v.save_appearance(w, cx)
             }));
-        let body =
-            column()
-                .max_w(px(830.))
-                .mx_auto()
-                .p_6()
-                .gap_1()
-                .child(
-                    div()
-                        .text_xl()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child("Appearance"),
-                )
-                .child(heading("THEME"))
-                .child(themes)
-                .child(heading("SHAPE"))
-                .child(group().child(
+        let body = column()
+            .max_w(px(830.))
+            .mx_auto()
+            .p_6()
+            .gap_1()
+            .child(
+                div()
+                    .text_xl()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Appearance"),
+            )
+            .child(heading("THEME"))
+            .child(themes)
+            .child(heading("SHAPE"))
+            .child(
+                group().child(
                     setting("Window corners", "Visible on floating windows.").child(corners()),
-                ))
-                .child(heading("WINDOW"))
-                .child(
-                    group()
-                        .child(
-                            setting(
-                                "Material",
-                                "Frosted uses blur when supported by your compositor.",
-                            )
-                            .child(materials),
+                ),
+            )
+            .child(heading("WINDOW"))
+            .child(
+                group()
+                    .child(
+                        setting(
+                            "Material",
+                            "Frosted uses blur when supported by your compositor.",
                         )
-                        .child(
-                            setting("Background opacity", "Drag to preview or step by 1%.")
-                                .child(self.slider(cx)),
-                        )
-                        .child(
-                            setting("Animations", "Slide the Agent panel and fade in menus.")
-                                .child(motion),
-                        ),
-                )
-                .child(heading("HISTORY"))
-                .child(
-                    group().child(
-                        setting("Recent files and folders", "Keep files on disk.").child(
-                            button(t, "clear-recent", "Clear history", !p.recent.is_empty())
-                                .h(px(28.))
-                                .text_xs()
-                                .on_click(cx.listener(|v, _, w, cx| {
-                                    v.prefs.recent.clear();
-                                    v.save_appearance(w, cx)
-                                })),
-                        ),
+                        .child(materials),
+                    )
+                    .child(
+                        setting("Background opacity", "Drag to preview or step by 1%.")
+                            .child(self.slider(cx)),
+                    )
+                    .child(setting("Animations", "Slide panels and fade in menus.").child(motion)),
+            )
+            .child(heading("HISTORY"))
+            .child(
+                group().child(
+                    setting("Recent files and folders", "Keep files on disk.").child(
+                        button(t, "clear-recent", "Clear history", !p.recent.is_empty())
+                            .h(px(28.))
+                            .text_xs()
+                            .on_click(cx.listener(|v, _, w, cx| {
+                                v.prefs.recent.clear();
+                                v.save_appearance(w, cx)
+                            })),
                     ),
-                );
+                ),
+            );
         column().flex_1().min_w_0().child(
             div()
                 .id("appearance-scroll")

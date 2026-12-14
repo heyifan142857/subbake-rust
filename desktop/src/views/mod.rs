@@ -43,6 +43,8 @@ pub struct Workspace {
     checked: std::collections::BTreeSet<String>,
     opacity_drag: Option<(f32, f32)>,
     reveal: appearance::Reveal,
+    left_reveal: appearance::Reveal,
+    last_options: bool,
     drag: Option<bool>,
     move_start: Option<gpui::Point<gpui::Pixels>>,
     left: f32,
@@ -93,6 +95,8 @@ impl Workspace {
                 checked: Default::default(),
                 opacity_drag: None,
                 reveal: Default::default(),
+                left_reveal: Default::default(),
+                last_options: false,
                 drag: None,
                 move_start: None,
                 left: 248.,
@@ -486,6 +490,14 @@ impl Workspace {
             if let Some(s) = &self.series {
                 bar = bar.child(self.totals(s));
             }
+            if active.translation
+                && s.document.is_some()
+                && self.report.is_none()
+                && self.memory.is_none()
+                && self.editor.is_none()
+            {
+                return bar;
+            }
             return bar.justify_between().child(
                 button(t, "cancel", "Cancel", !active.cancelling)
                     .h(px(26.))
@@ -577,9 +589,6 @@ impl Workspace {
                     .on_click(move |_, _, cx| cx.reveal_path(&path)),
             );
         }
-        if self.editor.is_none() && (s.document.is_some() || self.series.is_some()) {
-            bar = bar.child(self.translate_button(cx));
-        }
         bar
     }
     fn splitter(&self, right: bool, cx: &Context<Self>) -> Div {
@@ -629,13 +638,17 @@ impl Render for Workspace {
             window.set_client_corner_radii(gpui::Corners::all(edge));
         }
 
-        let agent = self.agent && !editing;
-        let reveal = self.reveal.update(
-            agent,
-            self.prefs.motion && !editing && !self.options,
-            window,
-        );
-        let options = self.options && !editing;
+        let animate = self.prefs.motion && !editing;
+        let open = (self.agent || self.options) && !editing;
+        let switching = open && self.reveal.visible() && self.last_options != self.options;
+        if open {
+            self.last_options = self.options;
+        }
+        let reveal = self.reveal.update(open, animate && !switching, window);
+        let files = self.series.as_ref().is_some_and(|s| !s.snapshot.collapsed);
+        let left_slide =
+            self.left_reveal
+                .update(files && !editing, animate && self.series.is_some(), window);
         let titlebar = row()
             .w_full()
             .h(px(BAR_HEIGHT))
@@ -695,24 +708,14 @@ impl Render for Workspace {
         let height = self
             .terminal
             .height
-            .min(f32::from(window.viewport_size().height) - 230.);
+            .min((f32::from(window.viewport_size().height) - 2. * BAR_HEIGHT).max(0.));
         let width = f32::from(window.viewport_size().width);
-        let left = if self.series.as_ref().is_some_and(|s| !s.snapshot.collapsed)
-            && width >= 640. + self.left
-        {
-            self.left
-        } else {
-            0.
-        };
-        let right = if options {
-            sidebar::WIDTH
-        } else {
-            self.right * reveal
-        };
-        let drawer = width - left - right < 480.;
-        let center = width - left - if drawer { 0. } else { right };
+        let left = self.left.min(width) * left_slide;
+        let right = self.right.min(width) * reveal;
+        let drawer = width - left - right < 0.;
+        let center = (width - left - if drawer { 0. } else { right }).max(0.);
         let term = if slide > 0. {
-            let width = (width - left - right).max(240.);
+            let width = center;
             Some(
                 div()
                     .w_full()
@@ -738,15 +741,28 @@ impl Render for Workspace {
                     .flex_1()
                     .min_h_0()
                     .relative()
-                    .when(
-                        self.series.as_ref().is_some_and(|s| !s.snapshot.collapsed)
-                            && window.viewport_size().width >= px(640. + self.left),
-                        |el| el.child(self.browser(cx)),
-                    )
+                    .when(left > 0., |el| {
+                        el.child(
+                            div()
+                                .w(px(left))
+                                .h_full()
+                                .relative()
+                                .flex_none()
+                                .overflow_hidden()
+                                .child(
+                                    self.browser(cx)
+                                        .absolute()
+                                        .top_0()
+                                        .right_0()
+                                        .w(px(self.left.min(width))),
+                                ),
+                        )
+                    })
                     .child(
                         column()
                             .flex_1()
                             .min_w_0()
+                            .overflow_hidden()
                             .h_full()
                             .child(column().flex_1().min_h_0().child(
                                 if let Some(r) = &self.report {
@@ -759,25 +775,6 @@ impl Render for Workspace {
                             ))
                             .children(term),
                     )
-                    .when(
-                        self.series.as_ref().is_some_and(|s| !s.snapshot.collapsed)
-                            && window.viewport_size().width < px(640. + self.left),
-                        |el| {
-                            el.child(
-                                self.browser(cx)
-                                    .absolute()
-                                    .top_0()
-                                    .bottom(px(height * slide))
-                                    .left_0()
-                                    .occlude(),
-                            )
-                        },
-                    )
-                    .when(options, |el| {
-                        el.child(self.sidebar(cx).when(drawer, |d| {
-                            d.absolute().right_0().top_0().bottom_0().occlude()
-                        }))
-                    })
             });
         column()
             .size_full()
@@ -790,7 +787,7 @@ impl Render for Workspace {
                     if e.pressed_button == Some(gpui::MouseButton::Left) {
                         let h = f32::from(window.viewport_size().height);
                         v.terminal.height = (h - f32::from(e.position.y) - BAR_HEIGHT)
-                            .clamp(120., (h - 230.).max(120.));
+                            .clamp(0., (h - BAR_HEIGHT * 2.).max(0.));
                         cx.notify();
                         return;
                     }
@@ -820,9 +817,10 @@ impl Render for Workspace {
                     }
                     if right {
                         v.right = f32::from(window.viewport_size().width - e.position.x)
-                            .clamp(360., 580.);
+                            .clamp(0., f32::from(window.viewport_size().width));
                     } else {
-                        v.left = f32::from(e.position.x).clamp(224., 400.)
+                        v.left = f32::from(e.position.x)
+                            .clamp(0., f32::from(window.viewport_size().width))
                     }
                     cx.notify()
                 }
@@ -830,10 +828,28 @@ impl Render for Workspace {
             .on_mouse_up(
                 gpui::MouseButton::Left,
                 cx.listener(|v, _, w, cx| {
+                    if v.terminal.resizing && v.terminal.height == 0. {
+                        v.terminal.height = 245.;
+                        v.toggle_terminal(w, cx)
+                    }
                     v.terminal.resizing = false;
                     v.end_slide(w, cx);
                     v.move_start = None;
-                    if v.drag.take().is_some() {
+                    if let Some(right) = v.drag.take() {
+                        if right && v.right == 0. {
+                            v.agent = false;
+                            v.options = false;
+                            v.right = 400.;
+                            v.reveal = Default::default();
+                        }
+                        if !right && v.left == 0. {
+                            if let Some(s) = &mut v.series {
+                                s.snapshot.collapsed = true;
+                            }
+                            v.left = 248.;
+                            v.left_reveal = Default::default();
+                        }
+                        cx.notify();
                         v.persist();
                     }
                 }),
@@ -939,15 +955,22 @@ impl Render for Workspace {
                     .when(reveal > 0., |el| {
                         el.child(
                             div()
-                                .w(px(self.right * reveal))
+                                .w(px(right))
                                 .flex_none()
                                 .h_full()
                                 .overflow_hidden()
                                 .when(drawer, |p| p.absolute().right_0().top_0().occlude())
                                 .child(
-                                    self.agent_panel(cx)
-                                        .relative()
-                                        .child(self.splitter(true, cx)),
+                                    (if self.last_options {
+                                        self.sidebar(cx)
+                                    } else {
+                                        self.agent_panel(cx)
+                                    })
+                                    .w(px(self.right.min(width)))
+                                    .h_full()
+                                    .overflow_hidden()
+                                    .relative()
+                                    .child(self.splitter(true, cx)),
                                 ),
                         )
                     }),

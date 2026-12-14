@@ -49,6 +49,7 @@ impl Tree {
                 if let Some(parent) = source.path().parent() {
                     for part in parent {
                         path.push(part);
+                        tree.closed.insert(path.clone());
                         folder = folder.dirs.entry(path.clone()).or_default();
                     }
                 }
@@ -207,6 +208,20 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn workspace_opens_with_all_subdirectories_closed() -> anyhow::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let nested = tmp.path().join("Season 01/Subtitles");
+        std::fs::create_dir_all(&nested)?;
+        std::fs::write(nested.join("E01.srt"), "")?;
+        let series = Series::open(tmp.path(), &Default::default())?;
+        let mut tree = Tree::new(&series);
+        assert_eq!(tree.rows.len(), 1);
+        tree.toggle(&"Season 01".into());
+        assert_eq!(tree.rows.len(), 2);
+        assert!(tree.rows.iter().all(|row| row.file.is_none()));
+        Ok(())
+    }
     #[test]
     fn folding_a_folder_keeps_its_sibling_and_nested_state() {
         let mut tree = Tree::default();

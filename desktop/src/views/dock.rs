@@ -4,7 +4,7 @@ use gpui::{Hsla, MouseButton};
 use std::time::Duration;
 use vt100::Color;
 
-struct Hint(Theme, String);
+pub(super) struct Hint(pub Theme, pub String);
 impl Render for Hint {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
@@ -35,7 +35,7 @@ fn toggle(
         .px_0()
         .justify_center()
         .rounded(px(5.))
-        .when(active, |d| d.bg(t.tint).hover(move |b| b.bg(t.tint)))
+        .when(active, |d| d.bg(t.tint))
         .child(icon(symbol, color).size(px(17.)))
         .tooltip(move |_, cx| cx.new(|_| Hint(t, hint.clone())).into())
 }
@@ -130,6 +130,7 @@ impl Workspace {
                 )
                 .on_click(cx.listener(|v, _, w, cx| v.toggle_terminal(w, cx))),
             )
+            .child(div().h(px(15.)).w(px(1.)).bg(t.line))
             .child(
                 toggle(t, "options", "opts", self.options, "translation options").on_click(
                     cx.listener(|v, _, w, cx| {

@@ -203,7 +203,7 @@ impl Workspace {
     }
     pub(super) fn editor_area(&self, width: f32, cx: &Context<Self>) -> Div {
         let t = self.theme;
-        let mut area = column().flex_1().min_w_0().h_full().bg(t.bg);
+        let mut area = column().relative().flex_1().min_w_0().h_full().bg(t.bg);
         if !self.tabs.entries.is_empty() {
             let n = self.tabs.entries.len();
             let mut strip = row()
@@ -291,7 +291,10 @@ impl Workspace {
             }
             area = area.child(strip)
         }
-        area.child(self.preview_panel(width, cx))
+        area.child(self.preview_panel(width, cx)).when(
+            self.menu == Some("translate") && self.session.document.is_some(),
+            |d| d.child(self.translation_menu(cx)),
+        )
     }
 }
 
