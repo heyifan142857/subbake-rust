@@ -381,7 +381,9 @@ impl Workspace {
             body = body.child(
                 div()
                     .flex_none()
-                    .when(kind == "user", |d| d.ml_6().p_3().bg(t.raised).rounded_lg())
+                    .when(kind == "user", |d| {
+                        d.ml_6().p_3().bg(t.raised).rounded(px(t.radius * 1.25))
+                    })
                     .child(text.clone()),
             );
             if let Some(series) = &self.series {
@@ -425,7 +427,7 @@ impl Workspace {
             .flex_none()
             .border_l_1()
             .border_color(t.line)
-            .bg(t.panel)
+            .bg(t.surface)
             .child(header);
         if let Some(review) = &chat.review {
             let p = &review.prompt;
@@ -435,7 +437,7 @@ impl Workspace {
                     .gap_2()
                     .p_3()
                     .bg(t.raised)
-                    .rounded_lg()
+                    .rounded(px(t.radius * 1.25))
                     .child(
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
@@ -453,7 +455,7 @@ impl Workspace {
                         .flex_none()
                         .p_2()
                         .gap_1()
-                        .rounded_md()
+                        .rounded(px(t.radius))
                         .bg(t.raised)
                         .child(
                             button(
@@ -584,7 +586,7 @@ impl Workspace {
                 .m_3()
                 .p_3()
                 .gap_2()
-                .rounded_lg()
+                .rounded(px(t.radius * 1.25))
                 .bg(t.raised)
                 .when(mock, |p| {
                     p.child(

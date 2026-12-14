@@ -79,7 +79,7 @@ impl Workspace {
                 .gap_2()
                 .flex_none()
                 .bg(t.panel)
-                .rounded_lg()
+                .rounded(px(t.radius * 1.25))
                 .p_3()
                 .child(
                     column()

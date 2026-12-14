@@ -72,6 +72,9 @@ impl Input {
         field.update(cx, |f, _| f.multi = true);
         field
     }
+    pub fn focus(&self, w: &mut Window, cx: &mut App) {
+        self.focus.focus(w, cx);
+    }
     pub fn focused(&self, w: &Window) -> bool {
         self.focus.is_focused(w)
     }
@@ -311,7 +314,11 @@ impl Render for Input {
             .px_2()
             .py_1()
             .overflow_hidden()
-            .rounded_md()
+            .rounded(px(cx
+                .try_global::<crate::preferences::Corners>()
+                .copied()
+                .unwrap_or_default()
+                .radius()))
             .border_1()
             .border_color(if focused {
                 rgba(0xd9873aff)

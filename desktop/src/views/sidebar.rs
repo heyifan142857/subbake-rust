@@ -54,7 +54,7 @@ impl Workspace {
                     .px_3()
                     .gap_2()
                     .bg(t.raised)
-                    .rounded_md()
+                    .rounded(px(t.radius))
                     .border_1()
                     .border_color(if open { t.accent } else { t.line })
                     .child(div().flex_1().min_w_0().truncate().child(display(current)))
@@ -79,7 +79,7 @@ impl Workspace {
                         .max_h(px(155.))
                         .overflow_y_scroll()
                         .bg(t.bg)
-                        .rounded_md()
+                        .rounded(px(t.radius))
                         .p_1()
                         .children(choices.into_iter().enumerate().map(|(ix, item)| {
                             let change = change.clone();
@@ -88,7 +88,7 @@ impl Workspace {
                                 .flex_none()
                                 .h(px(30.))
                                 .px_2()
-                                .rounded_sm()
+                                .rounded(px(t.radius * 0.6))
                                 .cursor_pointer()
                                 .when(item == current, |el| el.bg(t.tint).text_color(t.accent))
                                 .hover(move |s| s.bg(t.raised))

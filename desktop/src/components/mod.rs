@@ -20,7 +20,7 @@ pub fn button(
         .justify_center()
         .px_3()
         .h(px(34.))
-        .rounded_md()
+        .rounded(px(t.radius))
         .flex_none()
         .border_1()
         .border_color(t.line)
@@ -45,6 +45,11 @@ pub fn primary(t: Theme, id: &'static str, label: &'static str, enabled: bool) -
 
 pub fn icon(name: &str, color: gpui::Hsla) -> gpui::Svg {
     let path = match name {
+        "minimize" => "M5 12H19",
+        "maximize" => "M5 5H19V19H5Z",
+        "restore" => "M4 9H15V20H4ZM9 9V4H20V15H15",
+        "close" => "M5 5L19 19M5 19L19 5",
+        "search" => "M17 10A7 7 0 1 1 3 10A7 7 0 1 1 17 10M15 15L21 21",
         "folder" => "M2 18V6Q2 4 4 4H9L12 7H20Q22 7 22 9V10H6L2 19H19L22 11",
         "gear" => {
             "M9 3L10 1H14L15 4L18 5L21 5L23 9L21 11V14L23 16L21 20L18 19L15 21L14 23H10L9 20L6 19L3 20L1 16L3 14V10L1 8L3 4L6 5Z M16 12A4 4 0 1 1 8 12A4 4 0 1 1 16 12"
@@ -84,7 +89,7 @@ pub fn tool(t: Theme, id: &'static str) -> Stateful<Div> {
         .gap_2()
         .px_2()
         .h(px(34.))
-        .rounded_md()
+        .rounded(px(t.radius))
         .cursor_pointer()
         .hover(move |s| s.bg(t.raised))
 }

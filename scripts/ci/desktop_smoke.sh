@@ -16,7 +16,7 @@ cleanup() {
 }
 trap cleanup EXIT
 unset WAYLAND_DISPLAY WAYLAND_SOCKET XDG_SESSION_TYPE
-export HOME="$scratch" XDG_CONFIG_HOME="$scratch/.config" XDG_RUNTIME_DIR="$scratch"
+export HOME="$scratch" XDG_STATE_HOME="$scratch/state" XDG_CONFIG_HOME="$scratch/.config" XDG_RUNTIME_DIR="$scratch"
 cd "$scratch"
 cp "$root/sample.srt" .
 input=sample.srt

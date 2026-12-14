@@ -363,7 +363,7 @@ impl Workspace {
                             .cursor_pointer()
                             .px_2()
                             .py_1()
-                            .rounded_md()
+                            .rounded(px(t.radius))
                             .hover(|e| e.bg(t.tint))
                             .when(current, |e| e.bg(t.tint).text_color(t.accent))
                             .child(div().truncate().child(id.clone()))
@@ -488,7 +488,7 @@ impl Workspace {
             }
         }
         let mut panel = column()
-            .bg(t.panel)
+            .bg(t.surface)
             .relative()
             .w(px(self.left))
             .child(self.splitter(false, cx))
@@ -499,13 +499,15 @@ impl Workspace {
             .border_r_1()
             .border_color(t.line)
             .child(
-                div().truncate().font_weight(FontWeight::SEMIBOLD).child(
-                    s.root
-                        .file_name()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .into_owned(),
-                ),
+                div()
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(t.muted)
+                    .child(if self.queue_view {
+                        "TRANSLATION QUEUE"
+                    } else {
+                        "EPISODES"
+                    }),
             )
             .child(div().text_xs().text_color(t.muted).child(self.totals(s)))
             .child(
@@ -541,13 +543,29 @@ impl Workspace {
                     .on_click(cx.listener(|v, _, _, cx| v.inspect_season(cx))),
             )
             .child(list);
+        let queued = a.queue.running.is_some() || !a.queue.pending.is_empty();
+        let failed = a
+            .episodes
+            .iter()
+            .any(|e| matches!(e.state, JobState::Failed(_)));
+        panel = panel
+            .child(div().h(px(1.)).bg(t.line))
+            .child(div().text_xs().text_color(t.muted).child("TRANSLATE"));
         for pair in [
             ["Current", "Selected"],
             ["Season", "All"],
             ["Retry", if a.queue.enabled { "Pause" } else { "Resume" }],
         ] {
+            if pair[0] == "Retry" && !failed && !queued {
+                continue;
+            }
             let mut r = row().gap_1();
             for action in pair {
+                if (action == "Retry" && !failed)
+                    || (matches!(action, "Pause" | "Resume") && !queued)
+                {
+                    continue;
+                }
                 r = r.child(
                     button(t, action, action, true)
                         .flex_1()
@@ -566,26 +584,31 @@ impl Workspace {
             }
             panel = panel.child(r);
         }
+        if !queued {
+            return panel;
+        }
         panel.child(
-            button(t, "stop-all", "Cancel queue", true).on_click(cx.listener(|v, _, _, cx| {
-                if let Some(s) = &mut v.series {
-                    let a = &mut s.snapshot;
-                    a.queue.enabled = false;
-                    for e in &mut a.episodes {
-                        if a.queue.pending.contains(&e.id) {
-                            e.state = JobState::Cancelled;
+            button(t, "stop-all", "Cancel queue", true)
+                .text_color(t.danger)
+                .on_click(cx.listener(|v, _, _, cx| {
+                    if let Some(s) = &mut v.series {
+                        let a = &mut s.snapshot;
+                        a.queue.enabled = false;
+                        for e in &mut a.episodes {
+                            if a.queue.pending.contains(&e.id) {
+                                e.state = JobState::Cancelled;
+                            }
                         }
+                        a.queue.pending.clear();
+                        if a.queue.running.is_some()
+                            && let Some(job) = &mut v.active
+                        {
+                            job.cancel()
+                        }
+                        v.persist();
+                        cx.notify()
                     }
-                    a.queue.pending.clear();
-                    if a.queue.running.is_some()
-                        && let Some(job) = &mut v.active
-                    {
-                        job.cancel()
-                    }
-                    v.persist();
-                    cx.notify()
-                }
-            })),
+                })),
         )
     }
 }

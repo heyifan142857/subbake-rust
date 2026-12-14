@@ -1,4 +1,6 @@
 mod agent;
+mod chrome;
+mod launcher;
 mod memory;
 mod models;
 mod preview;
@@ -28,12 +30,15 @@ pub struct Workspace {
     memory: Option<memory::EditorState>,
     checked: std::collections::BTreeSet<String>,
     drag: Option<bool>,
+    move_start: Option<gpui::Point<gpui::Pixels>>,
     left: f32,
     right: f32,
     local: models::Local,
     session: Session,
     focus: FocusHandle,
     theme: Theme,
+    prefs: crate::preferences::Preferences,
+    palette: Option<launcher::Palette>,
     active: Option<Active>,
     next_id: u64,
     picking: bool,
@@ -50,7 +55,13 @@ pub struct Workspace {
 }
 
 impl Workspace {
-    pub fn create(input: Option<PathBuf>, window: &mut Window, cx: &mut App) -> Entity<Self> {
+    pub fn create(
+        input: Option<PathBuf>,
+        prefs: crate::preferences::Preferences,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<Self> {
+        cx.set_global(prefs.corners);
         let view = cx.new(|cx: &mut Context<Self>| {
             let focus = cx.focus_handle();
             focus.focus(window, cx);
@@ -62,12 +73,15 @@ impl Workspace {
                 memory: None,
                 checked: Default::default(),
                 drag: None,
+                move_start: None,
                 left: 248.,
                 right: 400.,
                 local: Default::default(),
                 session: Session::default(),
                 focus,
-                theme: Theme::new(true),
+                theme: Theme::from_preferences(&prefs),
+                prefs,
+                palette: None,
                 active: None,
                 next_id: 0,
                 picking: false,
@@ -87,35 +101,33 @@ impl Workspace {
         });
         let weak = view.downgrade();
         window.on_window_should_close(cx, move |_, cx| {
-            weak.update(cx, |view, cx| {
-                let top = view.top_row();
-                if let Some(s) = &mut view.series
-                    && let Some(id) = s.snapshot.current.clone()
-                {
-                    s.snapshot.scroll.insert(id, top);
-                }
-                view.persist();
-                if let Some(cancel) = &view.chat.cancel {
-                    cancel.cancel();
-                    view.closing = true;
-                    if let Some(active) = &mut view.active {
-                        active.cancel()
-                    }
-                    return false;
-                }
-                let Some(active) = &mut view.active else {
-                    return true;
-                };
-                view.closing = true;
-                active.cancel();
-                cx.notify();
-                false
-            })
-            .unwrap_or(true)
+            weak.update(cx, |view, cx| view.should_close(cx))
+                .unwrap_or(true)
         });
         view
     }
 
+    fn should_close(&mut self, cx: &mut Context<Self>) -> bool {
+        let top = self.top_row();
+        if let Some(s) = &mut self.series
+            && let Some(id) = s.snapshot.current.clone()
+        {
+            s.snapshot.scroll.insert(id, top);
+        }
+        self.persist();
+        if self.active.is_none() && self.chat.cancel.is_none() {
+            return true;
+        }
+        self.closing = true;
+        if let Some(cancel) = &self.chat.cancel {
+            cancel.cancel()
+        }
+        if let Some(job) = &mut self.active {
+            job.cancel()
+        }
+        cx.notify();
+        false
+    }
     fn idle(&self) -> bool {
         !self.picking && self.active.is_none() && self.chat.cancel.is_none()
     }
@@ -202,6 +214,16 @@ impl Workspace {
     }
 
     fn finish(&mut self, outcome: Outcome, loading: bool, cx: &mut Context<Self>) {
+        if let Some(path) = match &outcome {
+            Outcome::Series(s) => Some(&s.root),
+            Outcome::Opened(d) => Some(&d.input.document.path),
+            _ => None,
+        } {
+            self.prefs.remember(path);
+            if self.prefs.save().is_err() {
+                self.session.error = Some("Cannot save recent items".into());
+            }
+        }
         let session = &mut self.session;
         match outcome {
             Outcome::Models(models) => {
@@ -364,7 +386,15 @@ impl Workspace {
             .px_5()
             .py_2()
             .gap_3()
-            .min_h(px(74.))
+            .bg(t.surface)
+            .min_h(px(
+                if self.session.document.is_none() && self.series.is_none() && self.active.is_none()
+                {
+                    42.
+                } else {
+                    62.
+                },
+            ))
             .flex_none()
             .border_t_1()
             .border_color(t.line)
@@ -476,7 +506,10 @@ impl Workspace {
         } else if let Some(doc) = &s.document {
             (t.muted, doc.input.document.path.display().to_string())
         } else {
-            (t.muted, "Open a file to check subtitles offline".into())
+            (
+                t.muted,
+                "Ready  ·  SRT, VTT, ASS, SSA, TTML, DFXP, TXT".into(),
+            )
         };
         bar = bar
             .child(div().size(px(7.)).rounded_full().bg(color))
@@ -547,7 +580,6 @@ impl Workspace {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme;
-        let idle = self.idle();
         let editing = self.editor.is_some();
         let drawer = window.viewport_size().width
             < px(740.
@@ -557,31 +589,77 @@ impl Render for Workspace {
                 } else {
                     0.
                 });
-        let drawer_height = window.viewport_size().height - px(74.);
+        let client = matches!(
+            window.window_decorations(),
+            gpui::Decorations::Client { .. }
+        );
+        let floating = client && !window.is_maximized() && !window.is_fullscreen();
+        let edge = if floating { px(t.radius) } else { px(0.) };
+        if client {
+            window.set_client_corner_radii(gpui::Corners::all(edge));
+        }
+        let compact = window.viewport_size().width < px(1100.);
         let agent = self.agent && !editing;
         let options =
             self.options && !editing && (self.session.document.is_some() || self.series.is_some());
-        let workspace = column()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .bg(t.panel)
-            .text_color(t.text)
-            .text_sm()
-            .bg(t.panel)
-            .text_color(t.text)
-            .text_sm()
+        let titlebar = row()
+            .h(px(48.))
+            .rounded_tl(edge)
+            .rounded_tr(edge)
+            .bg(t.surface)
+            .border_b_1()
+            .border_color(t.line)
+            .flex_none()
+            .pl_4()
+            .pr_2()
+            .gap_2()
+            .when(self.series.is_some() && !editing, |e| {
+                e.child(
+                    tool(t, "browser")
+                        .child(icon("cc", t.accent))
+                        .child("Episodes")
+                        .when(
+                            self.series.as_ref().is_some_and(|w| !w.snapshot.collapsed),
+                            |b| b.bg(t.tint).text_color(t.accent),
+                        )
+                        .on_click(cx.listener(|v, _, _, cx| v.toggle_browser(cx))),
+                )
+            })
             .child(
                 row()
-                    .h(px(56.))
-                    .flex_none()
-                    .px_5()
-                    .gap_3()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .gap_2()
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(|v, e: &gpui::MouseDownEvent, w, _| {
+                            v.move_start = None;
+                            if e.click_count == 2 {
+                                chrome::toggle_zoom(w)
+                            } else {
+                                v.move_start = Some(e.position)
+                            }
+                        }),
+                    )
+                    .on_mouse_down(gpui::MouseButton::Right, |e, w, _| {
+                        w.show_window_menu(e.position)
+                    })
                     .child(
                         div()
                             .text_lg()
                             .font_weight(FontWeight::BOLD)
-                            .child("SubBake"),
+                            .child(
+                                self.series
+                                    .as_ref()
+                                    .and_then(|w| w.root.file_name())
+                                    .map_or_else(
+                                        || "SubBake".to_string(),
+                                        |s| s.to_string_lossy().into_owned(),
+                                    ),
+                            )
+                            .max_w(px(160.))
+                            .truncate(),
                     )
                     .when_some(self.session.document.as_ref(), |el, _| {
                         el.child(div().text_color(t.muted).child("/"))
@@ -596,71 +674,52 @@ impl Render for Workspace {
                                 .map(|n| n.to_string_lossy().into_owned())
                                 .unwrap_or_default(),
                         ),
-                    )
-                    .when(!editing, |el| {
-                        el.when(self.series.is_some(), |e| {
-                            e.child(
-                                button(t, "browser", "Episodes", true)
-                                    .on_click(cx.listener(|v, _, _, cx| v.toggle_browser(cx))),
-                            )
-                        })
-                        .child(
-                            button(t, "folder", "Open Folder", idle)
-                                .on_click(cx.listener(|v, _, _, cx| v.dialog(false, true, cx))),
-                        )
-                        .child(
-                            tool(t, "open")
-                                .child(icon("folder", t.text))
-                                .child("Open File")
-                                .when(idle, |b| {
-                                    b.on_click(cx.listener(|v, _, _, cx| v.pick(false, cx)))
-                                }),
-                        )
-                        .child(div().w(px(1.)).h(px(22.)).bg(t.line))
-                        .child(
-                            tool(t, "agent")
-                                .when(agent, |b| b.bg(t.tint).text_color(t.accent))
-                                .child(icon("star", t.accent))
-                                .child("Agent")
-                                .child(div().text_xs().text_color(t.muted).child("Ctrl J"))
-                                .on_click(cx.listener(|v, _, _, cx| v.toggle_agent(cx))),
-                        )
-                    })
-                    .when(editing, |el| {
-                        el.child(
-                            button(
-                                t,
-                                "theme",
-                                if t.dark { "Light theme" } else { "Dark theme" },
-                                true,
-                            )
-                            .on_click(cx.listener(|v, _, _, cx| {
-                                v.theme = Theme::new(!v.theme.dark);
-                                cx.notify();
-                            })),
-                        )
-                    })
-                    .child(
-                        tool(t, "settings")
-                            .child(icon("gear", t.muted))
-                            .when(editing, |b| b.child("Back to workspace"))
-                            .on_click(cx.listener(|view, _, window, cx| {
-                                if !view.idle() {
-                                    return;
-                                }
-                                view.menu = None;
-                                view.session.reset_status();
-                                view.focus.focus(window, cx);
-                                view.local.page = false;
-                                view.editor = if view.editor.is_some() {
-                                    None
-                                } else {
-                                    Some(Editor::new(&view.session, cx))
-                                };
-                                cx.notify();
-                            })),
                     ),
             )
+            .when(!editing, |el| {
+                el.child(
+                    tool(t, "quick")
+                        .child(icon("search", t.muted))
+                        .child("Quick open")
+                        .when(!compact, |b| {
+                            b.child(div().text_xs().text_color(t.muted).child("Ctrl P"))
+                        })
+                        .on_click(cx.listener(|v, _, w, cx| v.launch(true, w, cx))),
+                )
+                .child(
+                    tool(t, "commands")
+                        .child(icon("opts", t.muted))
+                        .when(!compact, |b| b.child("Commands"))
+                        .on_click(cx.listener(|v, _, w, cx| v.launch(false, w, cx))),
+                )
+                .child(div().w(px(1.)).h(px(22.)).bg(t.line))
+                .child(
+                    tool(t, "agent")
+                        .when(agent, |b| b.bg(t.tint).text_color(t.accent))
+                        .child(icon("star", t.accent))
+                        .child("Agent")
+                        .when(!compact, |b| {
+                            b.child(div().text_xs().text_color(t.muted).child("Ctrl J"))
+                        })
+                        .on_click(cx.listener(|v, _, _, cx| v.toggle_agent(cx))),
+                )
+            })
+            .child(
+                tool(t, "settings")
+                    .child(icon("gear", t.muted))
+                    .when(editing, |b| b.child("Back to workspace"))
+                    .on_click(cx.listener(|v, _, w, cx| v.settings(false, w, cx))),
+            )
+            .when(client, |d| {
+                d.child(div().w(px(1.)).h(px(18.)).bg(t.line))
+                    .child(self.controls(window, cx))
+            });
+        let workspace = column()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .text_color(t.text)
+            .text_sm()
             .child(if let Some(editor) = &self.editor {
                 self.settings_panel(editor, cx)
             } else {
@@ -675,9 +734,9 @@ impl Render for Workspace {
                         |el| el.child(self.browser(cx)),
                     )
                     .child(if let Some(r) = &self.report {
-                        self.report_panel(r, cx)
+                        self.report_panel(r, cx).bg(t.bg)
                     } else if let Some(e) = &self.memory {
-                        self.memory_panel(e, cx)
+                        self.memory_panel(e, cx).bg(t.bg)
                     } else {
                         self.preview_panel(cx)
                     })
@@ -708,16 +767,27 @@ impl Render for Workspace {
                         )
                     })
             })
-            .child(self.footer(cx));
-        div()
-            .flex()
+            .child(
+                self.footer(cx)
+                    .rounded_bl(edge)
+                    .when(!agent || drawer, |d| d.rounded_br(edge)),
+            );
+        column()
             .size_full()
             .relative()
-            .bg(t.panel)
             .text_color(t.text)
             .text_sm()
             .track_focus(&self.focus)
             .on_mouse_move(cx.listener(|v, e: &gpui::MouseMoveEvent, window, cx| {
+                if e.pressed_button != Some(gpui::MouseButton::Left) {
+                    v.move_start = None;
+                } else if let Some(start) = v.move_start
+                    && (e.position - start).magnitude() > 3.0
+                {
+                    v.move_start = None;
+                    window.start_window_move();
+                    return;
+                }
                 if let Some(right) = v.drag {
                     if e.pressed_button != Some(gpui::MouseButton::Left) {
                         v.drag = None;
@@ -735,6 +805,7 @@ impl Render for Workspace {
             .on_mouse_up(
                 gpui::MouseButton::Left,
                 cx.listener(|v, _, _, _| {
+                    v.move_start = None;
                     if v.drag.take().is_some() {
                         v.persist();
                     }
@@ -742,7 +813,16 @@ impl Render for Workspace {
             )
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
                 let key = &event.keystroke;
-                if key.key == "j" && (key.modifiers.control || key.modifiers.platform) {
+                if view.palette.is_some() {
+                    view.palette_key(&key.key, window, cx);
+                    if matches!(key.key.as_str(), "up" | "down" | "escape" | "enter") {
+                        cx.stop_propagation();
+                    }
+                } else if key.modifiers.control && key.key == "p" {
+                    view.launch(!key.modifiers.shift && view.editor.is_none(), window, cx);
+                } else if key.modifiers.control && key.key == "," {
+                    view.settings(false, window, cx)
+                } else if key.key == "j" && (key.modifiers.control || key.modifiers.platform) {
                     view.toggle_agent(cx);
                 } else if key.key == "o" && (key.modifiers.control || key.modifiers.platform) {
                     view.dialog(false, key.modifiers.shift, cx);
@@ -757,7 +837,11 @@ impl Render for Workspace {
                         view.translate(cx);
                     }
                 } else if key.key == "escape" {
-                    if let Some(active) = &mut view.active {
+                    if view.menu.is_none()
+                        && !view.options
+                        && view.selected.is_none()
+                        && let Some(active) = &mut view.active
+                    {
                         active.cancel();
                     }
                     view.menu = None;
@@ -768,7 +852,7 @@ impl Render for Workspace {
                 }
             }))
             .on_drop(cx.listener(|view, drop: &ExternalPaths, _, cx| {
-                if !view.idle() || view.editor.is_some() {
+                if !view.idle() || view.editor.is_some() || view.palette.is_some() {
                     return;
                 }
                 if let [path] = drop.paths() {
@@ -778,16 +862,29 @@ impl Render for Workspace {
                     cx.notify();
                 }
             }))
-            .child(workspace)
-            .when(agent, |el| {
-                el.child(
-                    self.agent_panel(cx)
-                        .relative()
-                        .child(self.splitter(true, cx))
-                        .when(drawer, |p| {
-                            p.absolute().right_0().top_0().h(drawer_height).occlude()
-                        }),
-                )
+            .child(titlebar)
+            .child(
+                div()
+                    .flex()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(workspace)
+                    .when(agent, |el| {
+                        el.child(
+                            self.agent_panel(cx)
+                                .rounded_br(edge)
+                                .relative()
+                                .child(self.splitter(true, cx))
+                                .when(drawer, |p| {
+                                    p.absolute().right_0().top_0().h_full().occlude()
+                                }),
+                        )
+                    }),
+            )
+            .when(floating, chrome::borders)
+            .when(self.palette.is_some(), |el| {
+                el.child(self.palette_panel(cx))
             })
     }
 }

@@ -31,7 +31,8 @@ enum Control {
 }
 
 pub(super) struct Editor {
-    about: bool,
+    pub(super) appearance: bool,
+    pub(super) about: bool,
     page: Page,
     selected: String,
     entries: Vec<String>,
@@ -47,6 +48,7 @@ fn sorted<'a>(names: impl Iterator<Item = &'a String>) -> Vec<String> {
 impl Editor {
     pub fn new(session: &Session, cx: &mut App) -> Self {
         let mut view = Self {
+            appearance: false,
             about: false,
             page: Page::Backends,
             selected: String::new(),
@@ -319,11 +321,28 @@ impl Workspace {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child("Settings"),
             )
+            .child(
+                button(t, "appearance", "Appearance", true)
+                    .justify_start()
+                    .when(editor.appearance, |b| b.bg(t.tint).text_color(t.accent))
+                    .on_click(cx.listener(|v, _, _, cx| {
+                        if let Some(e) = &mut v.editor {
+                            e.appearance = true;
+                            e.about = false;
+                            v.local.page = false;
+                            v.menu = None;
+                            cx.notify();
+                        }
+                    })),
+            )
             .children(TABS.map(|(page, label)| {
                 button(t, label, label, idle)
                     .justify_start()
                     .when(
-                        !editor.about && !self.local.page && page == editor.page,
+                        !editor.appearance
+                            && !editor.about
+                            && !self.local.page
+                            && page == editor.page,
                         |b| b.bg(t.tint).text_color(t.accent),
                     )
                     .on_click(cx.listener(move |v, _, _, cx| {
@@ -333,6 +352,7 @@ impl Workspace {
                             v.menu = None;
                             v.session.reset_status();
                             v.local.page = false;
+                            editor.appearance = false;
                             editor.about = false;
                             editor.page = page;
                             editor.selected.clear();
@@ -348,6 +368,7 @@ impl Workspace {
                     .on_click(cx.listener(|v, _, _, cx| {
                         if v.idle() {
                             if let Some(e) = &mut v.editor {
+                                e.appearance = false;
                                 e.about = false;
                             }
                             v.local.page = true;
@@ -367,6 +388,7 @@ impl Workspace {
                     .when(editor.about, |b| b.bg(t.tint).text_color(t.accent))
                     .on_click(cx.listener(|v, _, _, cx| {
                         if let Some(e) = &mut v.editor {
+                            e.appearance = false;
                             e.about = true;
                             v.local.page = false;
                             v.menu = None;
@@ -374,6 +396,9 @@ impl Workspace {
                         }
                     })),
             );
+        if editor.appearance {
+            return panel.child(nav).child(self.appearance_panel(cx));
+        }
         if editor.about {
             static LOGO: std::sync::LazyLock<std::sync::Arc<gpui::Image>> =
                 std::sync::LazyLock::new(|| {

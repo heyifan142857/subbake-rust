@@ -41,36 +41,7 @@ impl Workspace {
                 }
                 return empty.child("No episodes found in this folder.");
             }
-            let bars = [
-                8., 18., 34., 16., 26., 46., 25., 12., 34., 56., 33., 18., 29., 12., 22., 8.,
-            ];
-            return panel
-                .items_center()
-                .justify_center()
-                .gap_4()
-                .child(
-                    row().h(px(72.)).gap_1().children(
-                        bars.map(|h| div().w(px(5.)).h(px(h)).bg(t.accent).rounded_full()),
-                    ),
-                )
-                .child(
-                    div()
-                        .text_2xl()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child("Drop a subtitle, media file or folder here"),
-                )
-                .child(
-                    div()
-                        .text_color(t.muted)
-                        .child("SRT   ·   VTT   ·   ASS / SSA   ·   TTML / DFXP   ·   TXT"),
-                )
-                .child(
-                    primary(t, "choose", "Open file", self.idle())
-                        .mt_4()
-                        .px_6()
-                        .h(px(40.))
-                        .on_click(cx.listener(|v, _, _, cx| v.pick(false, cx))),
-                );
+            return self.welcome(cx);
         };
         let source = &doc.input.document.segments;
         let qa = &doc.input.quality;
@@ -79,13 +50,21 @@ impl Workspace {
         let tab = |id, name: &'static str, kind, n: usize, active| {
             let color = if active { t.accent } else { t.muted };
             tool(t, id)
-                .h(px(50.))
+                .h(px(42.))
                 .rounded_none()
                 .border_b_2()
                 .border_color(if active { t.accent } else { t.bg })
                 .child(icon(kind, color))
                 .child(name)
-                .child(div().text_color(color).child(n.to_string()))
+                .child(
+                    div()
+                        .rounded(px(t.radius * 0.7))
+                        .px_1()
+                        .text_xs()
+                        .bg(if active { t.tint } else { t.raised })
+                        .text_color(color)
+                        .child(n.to_string()),
+                )
         };
         let tabs = row()
             .px_5()

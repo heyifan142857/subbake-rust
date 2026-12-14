@@ -77,7 +77,7 @@ impl Workspace {
             list = list.child(
                 div()
                     .flex_none()
-                    .rounded_md()
+                    .rounded(px(t.radius))
                     .p_2()
                     .bg(t.tint)
                     .child(details),

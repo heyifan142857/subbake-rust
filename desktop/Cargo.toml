@@ -22,7 +22,7 @@ subbake-app = { version = "=0.2.0-alpha.2", path = "../crates/subbake-app" }
 futures-lite = "2"
 unicode-segmentation = "1"
 
-[dev-dependencies]
+serde = { version = "1", features = ["derive"] }
 tempfile.workspace = true
 
 [lints]

@@ -48,9 +48,30 @@ If the window fails to open, check terminal diagnostics and the Vulkan driver.
 If the file picker fails, check your desktop portal or pass the file path at
 launch.
 
+## Welcome and navigation
+
+The welcome page lists quick actions and recent items. Press Ctrl+P to
+filter episodes by name or number, or to reopen a recent file or folder.
+Ctrl+Shift+P searches commands. Use Up, Down, Enter and Escape to select,
+run or dismiss. Ctrl+, toggles Settings.
+
+Studio requests client-side window decorations. Drag the title or empty
+title bar to move, double-click to maximize or restore and right-click for
+the window menu. The three controls on the right minimize, maximize or
+restore, and close. Closing uses the same cancellation and workspace save
+path as the desktop close request. When the window manager supplies its
+own decorations, Studio leaves those controls to the system.
+
+**Settings → Appearance** controls the theme, corner style, material and
+opacity. Frosted asks the compositor for background blur. If unsupported,
+the result depends on compositor transparency support. Maximized windows
+use square outer corners. The last eight paths and appearance settings are
+stored locally in `$XDG_STATE_HOME/subbake/studio.json` (default
+`~/.local/state/subbake/studio.json`). **Clear history** clears the paths.
+
 ## Work with subtitles
 
-1. Click **Open**, press Ctrl+O or drop one SRT, VTT, ASS, SSA, TTML, DFXP or TXT
+1. Click **Open file**, press Ctrl+O or drop one SRT, VTT, ASS, SSA, TTML, DFXP or TXT
    file. The app checks it offline. Select an issue to jump to the affected
    subtitle. Click a row to see the full text and both timestamps.
 2. Open **Options** to select a profile, languages, translation mode, bilingual
@@ -69,7 +90,7 @@ launch.
 
 ## Series folders
 
-Use **Open Folder**, Ctrl+Shift+O or `sbake-gui /path/to/series`.
+Use **Open folder**, Ctrl+Shift+O or `sbake-gui /path/to/series`.
 Ctrl+B toggles the episode browser. Drag the inner edge to resize either panel.
 Select an episode to preview it. Select a specific source for ambiguous entries.
 An external subtitle takes precedence over an embedded text track and audio.

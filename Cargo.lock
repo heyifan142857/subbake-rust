@@ -5953,6 +5953,7 @@ dependencies = [
  "futures-lite",
  "gpui",
  "gpui_platform",
+ "serde",
  "serde_json",
  "subbake-agent",
  "subbake-app",
