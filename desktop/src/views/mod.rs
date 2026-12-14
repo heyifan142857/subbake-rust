@@ -1,4 +1,5 @@
 mod agent;
+mod appearance;
 mod chrome;
 mod launcher;
 mod memory;
@@ -29,6 +30,8 @@ pub struct Workspace {
     report: Option<subbake_app::inspection::ProjectReport>,
     memory: Option<memory::EditorState>,
     checked: std::collections::BTreeSet<String>,
+    opacity_drag: Option<(f32, f32)>,
+    reveal: appearance::Reveal,
     drag: Option<bool>,
     move_start: Option<gpui::Point<gpui::Pixels>>,
     left: f32,
@@ -61,7 +64,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut App,
     ) -> Entity<Self> {
-        cx.set_global(prefs.corners);
+        cx.set_global(prefs.controls);
         let view = cx.new(|cx: &mut Context<Self>| {
             let focus = cx.focus_handle();
             focus.focus(window, cx);
@@ -72,6 +75,8 @@ impl Workspace {
                 report: None,
                 memory: None,
                 checked: Default::default(),
+                opacity_drag: None,
+                reveal: Default::default(),
                 drag: None,
                 move_start: None,
                 left: 248.,
@@ -383,23 +388,23 @@ impl Workspace {
         let t = self.theme;
         let s = &self.session;
         let mut bar = row()
-            .px_5()
-            .py_2()
+            .px_3()
+            .py_1()
             .gap_3()
             .bg(t.surface)
             .min_h(px(
                 if self.session.document.is_none() && self.series.is_none() && self.active.is_none()
                 {
-                    42.
+                    28.
                 } else {
-                    62.
+                    38.
                 },
             ))
             .flex_none()
             .border_t_1()
             .border_color(t.line)
             .text_color(t.muted)
-            .text_sm();
+            .text_xs();
         if let Some(active) = &self.active {
             let label = if active.cancelling {
                 "Cancelling…"
@@ -594,16 +599,23 @@ impl Render for Workspace {
             gpui::Decorations::Client { .. }
         );
         let floating = client && !window.is_maximized() && !window.is_fullscreen();
-        let edge = if floating { px(t.radius) } else { px(0.) };
+        let edge = if floating {
+            px(self.prefs.corners.radius())
+        } else {
+            px(0.)
+        };
         if client {
             window.set_client_corner_radii(gpui::Corners::all(edge));
         }
-        let compact = window.viewport_size().width < px(1100.);
+
         let agent = self.agent && !editing;
+        let reveal = self
+            .reveal
+            .update(agent, self.prefs.motion && !editing, window);
         let options =
             self.options && !editing && (self.session.document.is_some() || self.series.is_some());
         let titlebar = row()
-            .h(px(48.))
+            .h(px(38.))
             .rounded_tl(edge)
             .rounded_tr(edge)
             .bg(t.surface)
@@ -678,38 +690,36 @@ impl Render for Workspace {
             )
             .when(!editing, |el| {
                 el.child(
-                    tool(t, "quick")
-                        .child(icon("search", t.muted))
-                        .child("Quick open")
-                        .when(!compact, |b| {
-                            b.child(div().text_xs().text_color(t.muted).child("Ctrl P"))
-                        })
-                        .on_click(cx.listener(|v, _, w, cx| v.launch(true, w, cx))),
-                )
-                .child(
                     tool(t, "commands")
-                        .child(icon("opts", t.muted))
-                        .when(!compact, |b| b.child("Commands"))
+                        .h(px(28.))
+                        .text_xs()
+                        .child(icon("search", t.muted).size(px(15.)))
+                        .child("Commands")
+                        .child(icon("down", t.muted).size(px(13.)))
                         .on_click(cx.listener(|v, _, w, cx| v.launch(false, w, cx))),
                 )
-                .child(div().w(px(1.)).h(px(22.)).bg(t.line))
                 .child(
                     tool(t, "agent")
-                        .when(agent, |b| b.bg(t.tint).text_color(t.accent))
-                        .child(icon("star", t.accent))
-                        .child("Agent")
-                        .when(!compact, |b| {
-                            b.child(div().text_xs().text_color(t.muted).child("Ctrl J"))
-                        })
+                        .h(px(28.))
+                        .gap_1()
+                        .when(agent, |b| b.bg(t.tint))
+                        .child(icon("star", if agent { t.accent } else { t.muted }))
+                        .child(
+                            icon(if agent { "expand" } else { "collapse" }, t.muted).size(px(12.)),
+                        )
                         .on_click(cx.listener(|v, _, _, cx| v.toggle_agent(cx))),
                 )
             })
-            .child(
-                tool(t, "settings")
-                    .child(icon("gear", t.muted))
-                    .when(editing, |b| b.child("Back to workspace"))
-                    .on_click(cx.listener(|v, _, w, cx| v.settings(false, w, cx))),
-            )
+            .when(editing, |el| {
+                el.child(
+                    tool(t, "back")
+                        .h(px(28.))
+                        .text_xs()
+                        .child(icon("collapse", t.muted))
+                        .child("Back to workspace")
+                        .on_click(cx.listener(|v, _, w, cx| v.settings(false, w, cx))),
+                )
+            })
             .when(client, |d| {
                 d.child(div().w(px(1.)).h(px(18.)).bg(t.line))
                     .child(self.controls(window, cx))
@@ -779,6 +789,14 @@ impl Render for Workspace {
             .text_sm()
             .track_focus(&self.focus)
             .on_mouse_move(cx.listener(|v, e: &gpui::MouseMoveEvent, window, cx| {
+                if v.opacity_drag.is_some() {
+                    if e.pressed_button == Some(gpui::MouseButton::Left) {
+                        v.slide(e.position.x.into(), window, cx)
+                    } else {
+                        v.end_slide(window, cx)
+                    }
+                    return;
+                }
                 if e.pressed_button != Some(gpui::MouseButton::Left) {
                     v.move_start = None;
                 } else if let Some(start) = v.move_start
@@ -804,7 +822,8 @@ impl Render for Workspace {
             }))
             .on_mouse_up(
                 gpui::MouseButton::Left,
-                cx.listener(|v, _, _, _| {
+                cx.listener(|v, _, w, cx| {
+                    v.end_slide(w, cx);
                     v.move_start = None;
                     if v.drag.take().is_some() {
                         v.persist();
@@ -870,15 +889,20 @@ impl Render for Workspace {
                     .flex_1()
                     .min_h_0()
                     .child(workspace)
-                    .when(agent, |el| {
+                    .when(reveal > 0., |el| {
                         el.child(
-                            self.agent_panel(cx)
-                                .rounded_br(edge)
-                                .relative()
-                                .child(self.splitter(true, cx))
-                                .when(drawer, |p| {
-                                    p.absolute().right_0().top_0().h_full().occlude()
-                                }),
+                            div()
+                                .w(px(self.right * reveal))
+                                .flex_none()
+                                .h_full()
+                                .overflow_hidden()
+                                .when(drawer, |p| p.absolute().right_0().top_0().occlude())
+                                .child(
+                                    self.agent_panel(cx)
+                                        .rounded_br(edge)
+                                        .relative()
+                                        .child(self.splitter(true, cx)),
+                                ),
                         )
                     }),
             )

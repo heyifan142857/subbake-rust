@@ -1,9 +1,5 @@
 use super::*;
-use crate::{
-    components::input::Input,
-    preferences::{Corners, Material},
-};
-
+use crate::components::input::Input;
 #[derive(Clone)]
 enum Action {
     File,
@@ -58,100 +54,12 @@ fn start_actions() -> [Item; 4] {
 impl Workspace {
     pub(super) fn save_appearance(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.theme = Theme::from_preferences(&self.prefs);
-        cx.set_global(self.prefs.corners);
+        cx.set_global(self.prefs.controls);
         w.set_background_appearance(self.prefs.background());
         if self.prefs.save().is_err() {
             self.session.error = Some("Could not save Studio preferences".into())
         }
         cx.notify()
-    }
-    pub(super) fn appearance_panel(&self, cx: &Context<Self>) -> Div {
-        let t = self.theme;
-        let p = &self.prefs;
-        let mut body = column()
-            .max_w(px(920.))
-            .flex_1()
-            .min_w_0()
-            .p_6()
-            .gap_4()
-            .child(
-                div()
-                    .text_2xl()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("Appearance"),
-            )
-            .child(
-                div()
-                    .text_color(t.muted)
-                    .child("Changes apply immediately and are saved on this device."),
-            );
-        macro_rules! choices {
-            ($title:expr,$field:ident,$items:expr) => {{
-                let mut group = row().gap_1().p_1().rounded(px(t.radius)).bg(t.panel);
-                for (label, value) in $items {
-                    group = group.child(
-                        button(t, label, label, true)
-                            .border_color(t.panel)
-                            .bg(t.panel)
-                            .when(p.$field == value, |b| {
-                                b.bg(t.tint).border_color(t.accent).text_color(t.accent)
-                            })
-                            .on_click(cx.listener(move |v, _, w, cx| {
-                                v.prefs.$field = value;
-                                v.save_appearance(w, cx)
-                            })),
-                    );
-                }
-                body = body.child(row().justify_between().gap_2().child($title).child(group));
-            }};
-        }
-        choices!("Theme", dark, [("Dark", true), ("Light", false)]);
-        choices!(
-            "Corner style",
-            corners,
-            [
-                ("Square", Corners::Square),
-                ("Soft", Corners::Soft),
-                ("Round", Corners::Round)
-            ]
-        );
-        choices!(
-            "Window material",
-            material,
-            [
-                ("Solid", Material::Solid),
-                ("Transparent", Material::Transparent),
-                ("Frosted", Material::Frosted)
-            ]
-        );
-        if p.material != Material::Solid {
-            choices!(
-                "Opacity",
-                opacity,
-                [("68%", 68), ("78%", 78), ("86%", 86), ("96%", 96)]
-            );
-        }
-        body=body.child(div().text_sm().text_color(t.muted).child("Frosted requests desktop blur. Without compositor support, including most X11 setups, the window stays translucent."));
-        body = body.child(
-            row()
-                .justify_between()
-                .child("Recent files and folders")
-                .child(
-                    button(t, "clear-recent", "Clear history", true).on_click(cx.listener(
-                        |v, _, w, cx| {
-                            v.prefs.recent.clear();
-                            v.save_appearance(w, cx)
-                        },
-                    )),
-                ),
-        );
-        column().flex_1().min_w_0().child(
-            div()
-                .id("appearance-scroll")
-                .flex_1()
-                .overflow_y_scroll()
-                .child(body),
-        )
     }
     pub(super) fn settings(&mut self, appearance: bool, w: &mut Window, cx: &mut Context<Self>) {
         if !self.idle() {
@@ -172,7 +80,7 @@ impl Workspace {
             None
         } else {
             let mut e = Editor::new(&self.session, cx);
-            e.appearance = appearance;
+            e.appearance = true;
             Some(e)
         };
         cx.notify()
@@ -447,7 +355,11 @@ impl Workspace {
                 .child(title)
         };
         let mut left = column().flex_1().min_w_0().gap_1().child(heading("START"));
-        for (i, item) in start_actions().into_iter().enumerate() {
+        for (i, item) in start_actions()
+            .into_iter()
+            .filter(|i| !matches!(i.action, Action::Settings))
+            .enumerate()
+        {
             left = left.child(self.action_row(item, i, false, cx))
         }
         let mut right = column().flex_1().min_w_0().gap_1().child(heading("RECENT"));

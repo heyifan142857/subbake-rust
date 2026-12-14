@@ -62,8 +62,12 @@ restore, and close. Closing uses the same cancellation and workspace save
 path as the desktop close request. When the window manager supplies its
 own decorations, Studio leaves those controls to the system.
 
-**Settings → Appearance** controls the theme, corner style, material and
-opacity. Frosted asks the compositor for background blur. If unsupported,
+Open **Commands** for Quick open and Settings. The sparkle toggles Agent
+(Ctrl+J). **Settings → Appearance** separates floating window corners from
+control corners. Buttons and fields default to a 6 px radius. Drag the
+background opacity slider or use the step buttons for 1% adjustments.
+Reducing opacity in Solid switches to Transparent. Disable Panel animation
+for instant Agent toggling. Frosted asks the compositor for background blur. If unsupported,
 the result depends on compositor transparency support. Maximized windows
 use square outer corners. The last eight paths and appearance settings are
 stored locally in `$XDG_STATE_HOME/subbake/studio.json` (default

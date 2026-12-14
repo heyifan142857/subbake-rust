@@ -270,7 +270,7 @@ impl Workspace {
             _ => "Translate",
         };
         primary(self.theme, "translate", label, ready && settings.is_some())
-            .h(px(40.))
+            .h(px(28.))
             .px_5()
             .when(ready && settings.is_some(), |el| {
                 el.on_click(cx.listener(|v, _, _, cx| v.translate(cx)))

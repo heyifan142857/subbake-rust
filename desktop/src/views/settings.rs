@@ -306,12 +306,33 @@ impl Workspace {
         let t = self.theme;
         let idle = self.idle();
         let panel = div().flex().flex_1().min_h_0().bg(t.bg);
+        let entry = |id: &'static str, label: &'static str, symbol: &'static str, enabled: bool| {
+            tool(t, id)
+                .h(px(33.))
+                .gap_2()
+                .text_color(t.muted)
+                .when(!enabled, |d| d.opacity(0.5))
+                .child(icon(symbol, t.muted).size(px(16.)))
+                .child(label)
+        };
+        let section = |label: &'static str| {
+            div()
+                .mt_4()
+                .mb_1()
+                .px_2()
+                .text_xs()
+                .text_color(t.muted)
+                .child(label)
+        };
         let nav = column()
-            .w(px(205.))
+            .id("settings-nav")
+            .overflow_y_scroll()
+            .w(px(208.))
             .flex_none()
             .bg(t.panel)
-            .p_4()
-            .gap_2()
+            .px_3()
+            .py_4()
+            .gap_1()
             .border_r_1()
             .border_color(t.line)
             .child(
@@ -322,7 +343,7 @@ impl Workspace {
                     .child("Settings"),
             )
             .child(
-                button(t, "appearance", "Appearance", true)
+                entry("appearance", "Appearance", "opts", true)
                     .justify_start()
                     .when(editor.appearance, |b| b.bg(t.tint).text_color(t.accent))
                     .on_click(cx.listener(|v, _, _, cx| {
@@ -335,34 +356,42 @@ impl Workspace {
                         }
                     })),
             )
+            .child(section("TRANSLATION"))
             .children(TABS.map(|(page, label)| {
-                button(t, label, label, idle)
-                    .justify_start()
-                    .when(
-                        !editor.appearance
-                            && !editor.about
-                            && !self.local.page
-                            && page == editor.page,
-                        |b| b.bg(t.tint).text_color(t.accent),
-                    )
-                    .on_click(cx.listener(move |v, _, _, cx| {
-                        if v.idle()
-                            && let Some(editor) = &mut v.editor
-                        {
-                            v.menu = None;
-                            v.session.reset_status();
-                            v.local.page = false;
-                            editor.appearance = false;
-                            editor.about = false;
-                            editor.page = page;
-                            editor.selected.clear();
-                            editor.refresh(&v.session, cx);
-                            cx.notify();
-                        }
-                    }))
+                entry(
+                    label,
+                    label,
+                    match page {
+                        Page::Backends => "server",
+                        Page::Profiles => "user",
+                        Page::Test => "check",
+                        Page::Preferences => "cc",
+                    },
+                    idle,
+                )
+                .justify_start()
+                .when(
+                    !editor.appearance && !editor.about && !self.local.page && page == editor.page,
+                    |b| b.bg(t.tint).text_color(t.accent),
+                )
+                .on_click(cx.listener(move |v, _, _, cx| {
+                    if v.idle()
+                        && let Some(editor) = &mut v.editor
+                    {
+                        v.menu = None;
+                        v.session.reset_status();
+                        v.local.page = false;
+                        editor.appearance = false;
+                        editor.about = false;
+                        editor.page = page;
+                        editor.selected.clear();
+                        editor.refresh(&v.session, cx);
+                        cx.notify();
+                    }
+                }))
             }))
             .child(
-                button(t, "local-models", "Local Models", idle)
+                entry("local-models", "Local Models", "folder", idle)
                     .justify_start()
                     .when(self.local.page, |b| b.bg(t.tint).text_color(t.accent))
                     .on_click(cx.listener(|v, _, _, cx| {
@@ -382,8 +411,9 @@ impl Workspace {
                         }
                     })),
             )
+            .child(section("APPLICATION"))
             .child(
-                button(t, "about", "About", true)
+                entry("about", "About", "info", true)
                     .justify_start()
                     .when(editor.about, |b| b.bg(t.tint).text_color(t.accent))
                     .on_click(cx.listener(|v, _, _, cx| {
