@@ -45,6 +45,10 @@ pub fn primary(t: Theme, id: &'static str, label: &'static str, enabled: bool) -
 
 pub fn icon(name: &str, color: gpui::Hsla) -> gpui::Svg {
     let path = match name {
+        "eye" => "M2 12Q12 -3 22 12Q12 27 2 12ZM9 12A3 3 0 1 1 15 12A3 3 0 1 1 9 12",
+        "eye-off" => {
+            "M3 3L21 21M6 6.5Q4 8 2 12Q8 21 16 18.5M10 5Q17 4 22 12Q21 14 19 16M9 9A4 4 0 0 0 15 15"
+        }
         "undo" => "M9 5L3 11L9 17M3 11H14Q21 11 21 19",
         "play" => "M6 4L20 12L6 20Z",
         "stop" => "M5 5H19V19H5Z",

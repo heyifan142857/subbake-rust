@@ -22,6 +22,7 @@ pub struct Input {
     marked: Option<Range<usize>>,
     layout: Vec<Row>,
     multi: bool,
+    masked: bool,
 }
 
 fn byte_at(text: &str, utf16: usize) -> usize {
@@ -35,7 +36,37 @@ fn byte_at(text: &str, utf16: usize) -> usize {
     text.len()
 }
 
+const DOT: &str = "•";
+
+// Shaped text uses UTF-8 byte offsets, even when every glyph is a dot.
+fn display_offset(text: &str, byte: usize) -> usize {
+    text[..byte].graphemes(true).count() * DOT.len()
+}
+
+fn source_offset(text: &str, byte: usize) -> usize {
+    text.grapheme_indices(true)
+        .nth(byte / DOT.len())
+        .map_or(text.len(), |(i, _)| i)
+}
+
 impl Input {
+    pub fn set_masked(&mut self, masked: bool) {
+        self.masked = masked;
+        self.layout.clear();
+    }
+
+    pub fn masked(&self) -> bool {
+        self.masked
+    }
+
+    fn visual(&self, i: usize) -> usize {
+        if self.masked {
+            display_offset(&self.text, i)
+        } else {
+            i
+        }
+    }
+
     pub fn new(text: String, cx: &mut App) -> Entity<Self> {
         cx.new(|cx| Self {
             focus: cx.focus_handle(),
@@ -45,6 +76,7 @@ impl Input {
             marked: None,
             layout: vec![],
             multi: false,
+            masked: false,
         })
     }
 
@@ -85,7 +117,12 @@ impl Input {
             .rev()
             .find(|r| p.y >= r.origin.y)
             .or(self.layout.first())?;
-        Some(r.start + r.line.closest_index_for_x(p.x - r.origin.x))
+        let index = r.start + r.line.closest_index_for_x(p.x - r.origin.x);
+        Some(if self.masked {
+            source_offset(&self.text, index)
+        } else {
+            index
+        })
     }
     fn selection(&self) -> Range<usize> {
         self.cursor.min(self.anchor)..self.cursor.max(self.anchor)
@@ -169,7 +206,7 @@ impl Input {
                 self.cursor = self.text.len();
             }
             (true, "c" | "x") => {
-                if !selected.is_empty() {
+                if !self.masked && !selected.is_empty() {
                     cx.write_to_clipboard(ClipboardItem::new_string(
                         self.text[selected].to_owned(),
                     ));
@@ -224,7 +261,11 @@ impl EntityInputHandler for Input {
     ) -> Option<String> {
         let range = self.bytes(r);
         *actual = Some(self.utf16(range.clone()));
-        Some(self.text[range].to_owned())
+        Some(if self.masked {
+            DOT.repeat(self.text[range].encode_utf16().count())
+        } else {
+            self.text[range].to_owned()
+        })
     }
     fn selected_text_range(
         &mut self,
@@ -287,7 +328,7 @@ impl EntityInputHandler for Input {
             row.origin.x
                 + row
                     .line
-                    .x_for_index((i - row.start).min(row.line.text.len()))
+                    .x_for_index((self.visual(i) - row.start).min(row.line.text.len()))
         };
         Some(Bounds::from_corners(
             point(x(range.start), row.origin.y),
@@ -349,13 +390,18 @@ impl Render for Input {
                         let field = input.read(cx);
                         let focus = field.focus.clone();
                         let style = window.text_style();
-                        let selected = field.selection();
+                        let selected = field.visual(field.selection().start)
+                            ..field.visual(field.selection().end);
                         let active = field.text[..field.cursor].matches('\n').count();
                         let first = active.saturating_sub(3);
                         let mut layout = vec![];
                         let mut offset = 0;
-                        let cursor = field.cursor;
-                        let text = field.text.clone();
+                        let cursor = field.visual(field.cursor);
+                        let text = if field.masked {
+                            DOT.repeat(field.text.graphemes(true).count())
+                        } else {
+                            field.text.clone()
+                        };
                         window.handle_input(
                             &focus,
                             ElementInputHandler::new(bounds, input.clone()),
@@ -419,5 +465,19 @@ impl Render for Input {
                 )
                 .size_full(),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn masked_cursor_round_trips_at_grapheme_boundaries() {
+        let text = "x密🔑e\u{301}";
+        for (i, byte) in [0, 1, 4, 8, text.len()].into_iter().enumerate() {
+            assert_eq!(display_offset(text, byte), i * DOT.len());
+            assert_eq!(source_offset(text, i * DOT.len()), byte);
+        }
     }
 }

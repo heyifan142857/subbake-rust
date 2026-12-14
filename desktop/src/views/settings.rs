@@ -20,6 +20,7 @@ const TABS: [(Page, &str); 4] = [
     (Page::Preferences, "Preferences"),
     (Page::Test, "Connection test"),
 ];
+const KEY_VARIABLE: &str = "API key variable";
 const NEW: &str = "+ Add new";
 const DEFAULTS: &str = "Global defaults";
 const INHERIT: &str = "Inherit";
@@ -37,6 +38,7 @@ pub(super) struct Editor {
     page: Page,
     selected: String,
     entries: Vec<String>,
+    reveal_inline: bool,
     fields: Vec<(&'static str, Control)>,
 }
 
@@ -55,6 +57,7 @@ impl Editor {
             page: Page::Backends,
             selected: String::new(),
             entries: Vec::new(),
+            reveal_inline: false,
             fields: Vec::new(),
         };
         view.refresh(session, cx);
@@ -76,6 +79,7 @@ impl Editor {
     }
 
     pub fn refresh(&mut self, session: &Session, cx: &mut App) {
+        self.reveal_inline = false;
         self.fields.clear();
         let Some(config) = &session.config else {
             return;
@@ -134,9 +138,11 @@ impl Editor {
                 );
                 self.input("Base URL", b.base_url.unwrap_or_default(), cx);
                 self.input("Endpoint URL", b.endpoint_url.unwrap_or_default(), cx);
-                self.input("API key variable", b.api_key_env.unwrap_or_default(), cx);
+                let variable = Input::new(b.api_key_env.unwrap_or_default(), cx);
+                variable.update(cx, |v, _| v.set_masked(true));
+                self.fields.push((KEY_VARIABLE, Control::Input(variable)));
                 if b.api_key.is_some() {
-                    self.fixed("Authentication", "A hidden inline key takes precedence.");
+                    self.fixed("API key", "Read-only · Overrides the variable above");
                 }
             }
             Page::Profiles => {
@@ -253,7 +259,7 @@ impl Editor {
                 },
                 base_url: optional("Base URL"),
                 endpoint_url: optional("Endpoint URL"),
-                api_key_env: optional("API key variable"),
+                api_key_env: optional(KEY_VARIABLE),
             }),
             Page::Profiles => SettingsEdit::Profile(ProfileEdit {
                 name,
@@ -542,9 +548,73 @@ impl Workspace {
                 },
             ))
             .child(div().text_color(t.muted).child(hint));
+        let eye = |id, visible: bool, name: &'static str| {
+            let action = if visible { "Hide" } else { "Show" };
+            tool(t, id)
+                .child(icon(
+                    if visible { "eye-off" } else { "eye" },
+                    if visible { t.accent } else { t.muted },
+                ))
+                .tooltip(move |_, cx| cx.new(|_| dock::Hint(t, format!("{action} {name}"))).into())
+        };
         for (label, field) in &editor.fields {
             let label = *label;
             let control = match field {
+                Control::Input(input) if label == KEY_VARIABLE => {
+                    let field = input.clone();
+                    row()
+                        .gap_1()
+                        .child(div().flex_1().min_w_0().child(input.clone()))
+                        .child(
+                            eye("show-variable", !input.read(cx).masked(), label).on_click(
+                                cx.listener(move |_, _, window, cx| {
+                                    field.update(cx, |v, cx| {
+                                        v.set_masked(!v.masked());
+                                        v.focus(window, cx);
+                                        cx.notify();
+                                    });
+                                    cx.notify();
+                                }),
+                            ),
+                        )
+                }
+                Control::Fixed(hint) if label == "API key" => {
+                    let value = if editor.reveal_inline {
+                        config
+                            .file
+                            .backends
+                            .get(&editor.selected)
+                            .and_then(|b| b.api_key.clone())
+                            .unwrap_or_default()
+                    } else {
+                        "••••••••••••".into()
+                    };
+                    column()
+                        .gap_1()
+                        .child(
+                            row()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .id("inline-key")
+                                        .flex_1()
+                                        .min_w_0()
+                                        .overflow_x_scroll()
+                                        .whitespace_nowrap()
+                                        .p_2()
+                                        .child(value),
+                                )
+                                .child(eye("show-inline", editor.reveal_inline, label).on_click(
+                                    cx.listener(|v, _, _, cx| {
+                                        if let Some(e) = &mut v.editor {
+                                            e.reveal_inline = !e.reveal_inline;
+                                            cx.notify();
+                                        }
+                                    }),
+                                )),
+                        )
+                        .child(div().text_xs().text_color(t.muted).child(hint.clone()))
+                }
                 Control::Input(input) => div().child(input.clone()),
                 Control::Fixed(text) => div().py_2().child(text.clone()),
                 Control::Select(current, values) => {
