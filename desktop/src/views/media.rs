@@ -99,6 +99,7 @@ impl Workspace {
                 self.preview_id += 1;
                 self.open_tab(doc.input.document.path.clone(), cx);
                 self.session.document = Some(*doc);
+                self.find = None;
                 self.selected = None;
                 self.scroll = UniformListScrollHandle::new();
                 self.issues = false;

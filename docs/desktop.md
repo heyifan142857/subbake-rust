@@ -122,6 +122,20 @@ Only run commands you trust. No command is sent on opening a directory.
 5. Review the read-only comparison and output issues, then use **Show in folder**
    to locate the saved file.
 
+### Find and copy subtitles
+
+Ctrl+F searches the current tab. The **Both** control cycles through both
+columns, the original and the translation. **Aa** toggles case sensitivity.
+Search treats punctuation literally and matches across line breaks as spaces.
+The counter counts matching subtitle rows, including a row only once when
+both columns match. Press Enter or F3 for the next match and Shift+Enter or
+Shift+F3 for the previous one. Navigation wraps at either end.
+
+Ctrl+G jumps to a subtitle by its one-based row number. Press Enter to confirm
+or Esc to close the bar. A selected row shows the full text below the table.
+Use the copy icons to copy either column with its original line breaks.
+These actions do not change files or call a model.
+
 ## Series folders
 
 Use **Open folder**, Ctrl+Shift+O or `sbake-gui /path/to/series`.

@@ -73,6 +73,7 @@ pub fn icon(name: &str, color: gpui::Hsla) -> gpui::Svg {
         "user" => "M16 8A4 4 0 1 1 8 8A4 4 0 1 1 16 8M4 21Q4 15 12 15Q20 15 20 21",
         "expand" => "M9 5L16 12L9 19",
         "collapse" => "M15 5L8 12L15 19",
+        "chevron-up" => "M6 15L12 9L18 15",
         "down" => "M6 9L12 15L18 9",
         "arrow" => "M3 12H21M15 6L21 12L15 18",
         "opts" => {

@@ -24,6 +24,7 @@ gpui_platform = { version = "0.3.0", features = ["wayland", "x11", "font-kit"] }
 subbake-app = { version = "=0.2.0-alpha.2", path = "../crates/subbake-app" }
 futures-lite = "2"
 unicode-segmentation = "1"
+regex = "1"
 
 serde = { version = "1", features = ["derive"] }
 tempfile.workspace = true

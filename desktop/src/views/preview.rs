@@ -80,6 +80,7 @@ impl Workspace {
             .child(
                 tab("issues", "Issues", "warn", count, self.issues).on_click(cx.listener(
                     |v, _, _, cx| {
+                        v.find = None;
                         v.issues = true;
                         cx.notify();
                     },
@@ -114,6 +115,33 @@ impl Workspace {
                     )
                 },
             );
+        let tabs = tabs.child(
+            tool(t, "search-subtitles")
+                .h(px(27.))
+                .px_1()
+                .child(
+                    icon(
+                        "search",
+                        if self.find.is_some() {
+                            t.accent
+                        } else {
+                            t.muted
+                        },
+                    )
+                    .size(px(16.)),
+                )
+                .tooltip(move |_, cx| {
+                    cx.new(|_| dock::Hint(t, "Find in subtitles · Ctrl F".into()))
+                        .into()
+                })
+                .on_click(cx.listener(|v, _, w, cx| {
+                    if v.find.is_some() {
+                        v.close_find(w, cx)
+                    } else {
+                        v.open_find(false, w, cx)
+                    }
+                })),
+        );
         let mut panel = panel.child(tabs.child(self.translate_button(width, cx)));
         if self.issues {
             if count == 0 {
@@ -193,9 +221,13 @@ impl Workspace {
                 .min_h_0(),
             );
         }
+        if let Some(f) = &self.find {
+            panel = panel.child(self.find_bar(f, width, cx));
+        }
         // Keep the original legible when both side docks are open.
         let compact = width < 640.;
         let compare = !compact || doc.result.is_some() || doc.saved.is_some();
+        let number_width = (source.len().to_string().len() as f32 * 9.).max(36.);
         let time_width = if compact { 92. } else { 110. };
         panel = panel.child(
             row()
@@ -205,7 +237,13 @@ impl Workspace {
                 .when(compact, |r| r.gap_2().px_3())
                 .h(px(44.))
                 .text_color(t.muted)
-                .child(div().w(px(36.)).child("#"))
+                .child(
+                    div()
+                        .w(px(number_width))
+                        .flex_none()
+                        .whitespace_nowrap()
+                        .child("#"),
+                )
                 .child(div().w(px(time_width)).child("Time"))
                 .child(div().flex_1().child("Original"))
                 .when(compare, |r| r.child(div().flex_1().child("Translation")))
@@ -247,7 +285,9 @@ impl Workspace {
                                     .when(view.selected == Some(ix), |el| el.bg(t.tint))
                                     .child(
                                         div()
-                                            .w(px(36.))
+                                            .w(px(number_width))
+                                            .flex_none()
+                                            .whitespace_nowrap()
                                             .text_sm()
                                             .text_color(t.muted)
                                             .child((ix + 1).to_string()),
@@ -268,7 +308,7 @@ impl Workspace {
                                             .overflow_hidden()
                                             .max_h(px(44.))
                                             .line_clamp(2)
-                                            .child(left.replace('\n', "  ")),
+                                            .child(view.highlighted(left, find::Scope::Original)),
                                     )
                                     .when(compare, |r| {
                                         r.child(
@@ -283,7 +323,15 @@ impl Workspace {
                                                 } else {
                                                     t.muted
                                                 })
-                                                .child(right.unwrap_or("—").replace('\n', "  ")),
+                                                .child(right.map_or_else(
+                                                    || gpui::StyledText::new("—"),
+                                                    |text| {
+                                                        view.highlighted(
+                                                            text,
+                                                            find::Scope::Translation,
+                                                        )
+                                                    },
+                                                )),
                                         )
                                     })
                                     .child(
@@ -313,40 +361,63 @@ impl Workspace {
                 ..
             }) = self.segment(ix)
         {
-            panel = panel.child(
-                column()
-                    .bg(t.panel)
-                    .border_t_1()
-                    .border_color(t.line)
-                    .px_5()
-                    .py_3()
-                    .gap_2()
-                    .child(
-                        row()
-                            .justify_between()
-                            .child(format!("Subtitle #{}", ix + 1))
-                            .when_some(start.zip(end), |el, (a, b)| el.child(format!("{a} – {b}")))
-                            .child(
-                                button(t, "close-detail", "Close", true).on_click(cx.listener(
-                                    |v, _, _, cx| {
+            let copy = |id, label: &'static str, text: &str| {
+                let content = text.to_owned();
+                tool(t, id)
+                    .h(px(26.))
+                    .text_xs()
+                    .child(icon("copy", t.muted).size(px(14.)))
+                    .when(width >= 650., |d| d.child(label))
+                    .tooltip(move |_, cx| cx.new(|_| dock::Hint(t, format!("Copy {label}"))).into())
+                    .on_click(cx.listener(move |v, _, _, cx| {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(content.clone()));
+                        v.session.message = Some(format!("Copied {label} · #{}", ix + 1));
+                        cx.notify();
+                    }))
+            };
+            panel =
+                panel.child(
+                    column()
+                        .bg(t.panel)
+                        .border_t_1()
+                        .border_color(t.line)
+                        .px_5()
+                        .py_3()
+                        .gap_2()
+                        .child(
+                            row()
+                                .justify_between()
+                                .gap_2()
+                                .child(format!("Subtitle #{}", ix + 1))
+                                .when(width >= 580., |d| {
+                                    d.when_some(start.zip(end), |el, (a, b)| {
+                                        el.child(format!("{a} – {b}"))
+                                    })
+                                })
+                                .child(div().flex_1())
+                                .child(copy("copy-source", "original", left))
+                                .when_some(right, |d, text| {
+                                    d.child(copy("copy-target", "translation", text))
+                                })
+                                .child(button(t, "close-detail", "Close", true).on_click(
+                                    cx.listener(|v, _, _, cx| {
                                         v.selected = None;
                                         cx.notify();
-                                    },
+                                    }),
                                 )),
-                            ),
-                    )
-                    .child(
-                        column()
-                            .id(("detail", ix))
-                            .gap_2()
-                            .max_h(px(110.))
-                            .overflow_y_scroll()
-                            .child(left.to_owned())
-                            .when_some(right, |el, text| {
-                                el.child(div().text_color(t.accent).child(text.to_owned()))
-                            }),
-                    ),
-            );
+                        )
+                        .child(
+                            column()
+                                .id(("detail", ix))
+                                .gap_2()
+                                .max_h(px(110.))
+                                .overflow_y_scroll()
+                                .child(left.to_owned())
+                                .when_some(right, |el, text| {
+                                    el.child(div().text_color(t.accent).child(text.to_owned()))
+                                }),
+                        ),
+                );
         }
         panel
     }

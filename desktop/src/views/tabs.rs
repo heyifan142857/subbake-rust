@@ -3,6 +3,7 @@ use crate::state::Document;
 use subbake_app::{queue::JobState, workspace::EpisodeSource};
 
 struct View {
+    find: Option<find::Find>,
     document: Option<Document>,
     scroll: UniformListScrollHandle,
     selected: Option<usize>,
@@ -55,6 +56,7 @@ impl Workspace {
                 s.snapshot.scroll.insert(id.clone(), top);
             }
             tab.parked = Some(View {
+                find: self.find.take(),
                 chat: self
                     .series
                     .is_none()
@@ -108,6 +110,8 @@ impl Workspace {
                 self.chat = chat;
             }
             self.selected = view.selected;
+            self.find = view.find;
+            self.refresh_find(false, cx);
         }
         self.menu = None;
         self.options = false;

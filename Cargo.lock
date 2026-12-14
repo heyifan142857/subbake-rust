@@ -5955,6 +5955,7 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "portable-pty",
+ "regex",
  "serde",
  "serde_json",
  "subbake-agent",

@@ -2,6 +2,7 @@ use super::*;
 use crate::components::input::Input;
 #[derive(Clone)]
 enum Action {
+    Find(bool),
     File,
     Folder,
     Agent,
@@ -85,6 +86,7 @@ impl Workspace {
         self.palette = None;
         self.focus.focus(w, cx);
         match action {
+            Action::Find(jump) => self.open_find(*jump, w, cx),
             Action::File => self.pick(false, cx),
             Action::Folder => self.dialog(false, true, cx),
             Action::Terminal => self.toggle_terminal(w, cx),
@@ -158,6 +160,20 @@ impl Workspace {
                 );
             }
             result.push(Item::new("Quick open", "Ctrl P", "file", Action::Quick));
+            if self.session.document.is_some() && self.memory.is_none() && self.report.is_none() {
+                result.push(Item::new(
+                    "Find in subtitles",
+                    "Ctrl F",
+                    "search",
+                    Action::Find(false),
+                ));
+                result.push(Item::new(
+                    "Go to subtitle",
+                    "Ctrl G",
+                    "cc",
+                    Action::Find(true),
+                ));
+            }
             result.push(Item::new(
                 "Toggle terminal",
                 "Ctrl `",

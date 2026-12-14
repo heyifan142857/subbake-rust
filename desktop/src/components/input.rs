@@ -106,6 +106,13 @@ impl Input {
         field.update(cx, |f, _| f.multi = true);
         field
     }
+    pub fn focus_all(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.anchor = 0;
+        self.cursor = self.text.len();
+        self.focus.focus(w, cx);
+        w.notify_text_selection_changed(&self.focus);
+        cx.notify();
+    }
     pub fn focus(&self, w: &mut Window, cx: &mut App) {
         self.focus.focus(w, cx);
     }

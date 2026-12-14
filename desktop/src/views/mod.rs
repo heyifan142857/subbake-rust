@@ -2,6 +2,7 @@ mod agent;
 mod appearance;
 mod chrome;
 mod dock;
+mod find;
 mod launcher;
 mod media;
 mod memory;
@@ -60,6 +61,7 @@ pub struct Workspace {
     picking: bool,
     closing: bool,
     startup: Option<PathBuf>,
+    find: Option<find::Find>,
     issues: bool,
     selected: Option<usize>,
     scroll: UniformListScrollHandle,
@@ -112,6 +114,7 @@ impl Workspace {
                 picking: false,
                 closing: false,
                 startup: input,
+                find: None,
                 issues: false,
                 selected: None,
                 scroll: UniformListScrollHandle::new(),
@@ -299,6 +302,7 @@ impl Workspace {
                 if self.series.take().is_some() {
                     self.chat = agent::Chat::new(cx);
                     session.document = None;
+                    self.find = None;
                     self.selected = None;
                     self.issues = false;
                     self.scroll = UniformListScrollHandle::new();
@@ -356,7 +360,7 @@ impl Workspace {
                         .collect();
                     document.result = Some(*result);
                     self.issues = false;
-                    self.selected = None;
+                    self.refresh_find(true, cx);
                 }
             }
         }
@@ -906,6 +910,8 @@ impl Render for Workspace {
                     if matches!(key.key.as_str(), "up" | "down" | "escape" | "enter") {
                         cx.stop_propagation();
                     }
+                } else if view.find_key(event, window, cx) {
+                    cx.stop_propagation();
                 } else if key.modifiers.control
                     && matches!(key.key.as_str(), "w" | "tab")
                     && view.editor.is_none()

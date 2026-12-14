@@ -74,6 +74,7 @@ impl Workspace {
         }
         self.tree = tree::Tree::new(&s);
         self.tabs = Default::default();
+        self.find = None;
         self.files_view = true;
         s.snapshot.collapsed = false;
         s.snapshot.current = None;
@@ -189,7 +190,8 @@ impl Workspace {
                             if let Some(ix) = v.selected {
                                 v.scroll.scroll_to_item(ix, gpui::ScrollStrategy::Center);
                             }
-                            v.session.document = Some(*d)
+                            v.session.document = Some(*d);
+                            v.refresh_find(false, cx);
                         }
                         Err(e) => {
                             v.session.error = Some(tasks::message(&e));
@@ -305,7 +307,8 @@ impl Workspace {
             if ep.revision == 0
                 && let Some(d) = &mut self.session.document
             {
-                d.result = Some(result)
+                d.result = Some(result);
+                self.refresh_find(false, cx);
             } else {
                 self.preview_episode(cx)
             }
