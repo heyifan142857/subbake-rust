@@ -16,92 +16,24 @@ impl Workspace {
         let t = self.theme;
         let panel = column().flex_1().min_w_0().bg(t.bg);
         let Some(doc) = &self.session.document else {
-            if let Some(s) = &self.series {
-                let files: Vec<_> = s
-                    .snapshot
-                    .episodes
-                    .iter()
-                    .enumerate()
-                    .flat_map(|(i, ep)| (0..ep.choices.len()).map(move |j| (i, j)))
-                    .collect();
-                if files.is_empty() {
-                    return panel
-                        .items_center()
-                        .justify_center()
-                        .child("No supported files in this folder.");
-                }
+            if self.series.is_some() {
                 return panel
+                    .items_center()
+                    .justify_center()
+                    .gap_2()
+                    .text_color(t.muted)
+                    .child(icon("cc", t.muted).size(px(30.)))
+                    .child(if self.session.error.is_some() {
+                        "Unable to open subtitles. Select a file to retry."
+                    } else if self.tabs.active_path().is_some() {
+                        "Opening subtitles…"
+                    } else {
+                        "Select a file in the sidebar"
+                    })
                     .child(
-                        row()
-                            .h(px(42.))
-                            .px_4()
-                            .gap_2()
-                            .border_b_1()
-                            .border_color(t.line)
-                            .child(icon("folder", t.accent))
-                            .child("Workspace files")
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(t.muted)
-                                    .child(files.len().to_string()),
-                            ),
-                    )
-                    .child(
-                        uniform_list(
-                            "workspace-files",
-                            files.len(),
-                            cx.processor(move |v, range: std::ops::Range<usize>, _, cx| {
-                                let Some(series) = &v.series else {
-                                    return Vec::new();
-                                };
-                                range
-                                    .filter_map(|index| {
-                                        let &(i, j) = files.get(index)?;
-                                        let ep = series.snapshot.episodes.get(i)?;
-                                        let src = ep.choices.get(j)?.clone();
-                                        let media = matches!(
-                                            src,
-                                            subbake_app::workspace::EpisodeSource::Media(_)
-                                        );
-                                        let id = ep.id.clone();
-                                        Some(
-                                            row()
-                                                .id(("entry", index))
-                                                .w_full()
-                                                .h(px(40.))
-                                                .gap_3()
-                                                .px_4()
-                                                .border_b_1()
-                                                .border_color(t.line)
-                                                .cursor_pointer()
-                                                .hover(|r| r.bg(t.raised))
-                                                .child(
-                                                    icon(
-                                                        if media { "file" } else { "cc" },
-                                                        t.muted,
-                                                    )
-                                                    .size(px(16.)),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .flex_1()
-                                                        .min_w_0()
-                                                        .truncate()
-                                                        .child(src.label()),
-                                                )
-                                                .child(div().text_xs().text_color(t.muted).child(
-                                                    if media { "Media" } else { "Subtitles" },
-                                                ))
-                                                .on_click(cx.listener(move |v, _, _, cx| {
-                                                    v.select_file(&id, &src, cx)
-                                                })),
-                                        )
-                                    })
-                                    .collect()
-                            }),
-                        )
-                        .flex_1(),
+                        div()
+                            .text_xs()
+                            .child("Ctrl P   Quick open     ·     Ctrl B   Toggle sidebar"),
                     );
             }
             return self.welcome(cx);

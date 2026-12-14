@@ -8,6 +8,8 @@ mod models;
 mod preview;
 mod report;
 mod series;
+mod tabs;
+mod tree;
 use crate::components::{icon, tool};
 mod settings;
 mod sidebar;
@@ -30,6 +32,9 @@ pub struct Workspace {
     media: Option<media::Prompt>,
     series: Option<Box<subbake_app::workspace::Workspace>>,
     preview_id: u64,
+    tabs: tabs::Tabs,
+    tree: tree::Tree,
+    files_view: bool,
     queue_view: bool,
     report: Option<subbake_app::inspection::ProjectReport>,
     memory: Option<memory::EditorState>,
@@ -76,6 +81,9 @@ impl Workspace {
                 media: None,
                 series: None,
                 preview_id: 0,
+                tabs: Default::default(),
+                tree: Default::default(),
+                files_view: true,
                 queue_view: false,
                 report: None,
                 memory: None,
@@ -144,6 +152,26 @@ impl Workspace {
 
     fn run(&mut self, command: Command, cx: &mut Context<Self>) {
         if !self.idle() {
+            return;
+        }
+        if let Command::Open(path) = &command
+            && self.series.is_none()
+            && self.tabs.reopen(path).is_some()
+        {
+            self.open_tab(path.clone(), cx);
+            return;
+        }
+        if let Command::Open(path) = &command
+            && let Some(s) = &self.series
+            && let Ok(rel) = path.strip_prefix(&s.root)
+            && let Some((id, src)) = s.snapshot.episodes.iter().find_map(|ep| {
+                ep.choices
+                    .iter()
+                    .find(|src| src.path() == rel)
+                    .map(|src| (ep.id.clone(), src.clone()))
+            })
+        {
+            self.select_file(&id, &src, cx);
             return;
         }
         self.menu = None;
@@ -259,19 +287,23 @@ impl Workspace {
             }
             Outcome::Episode(result) => self.record(*result, cx),
             Outcome::Opened(doc) => {
-                self.chat = agent::Chat::new(cx);
                 self.memory = None;
                 self.report = None;
-                self.series = None;
-                self.preview_id += 1;
-                self.queue_view = false;
-                if let Some(c) = &mut session.config {
-                    c.select_profile(c.file.default_profile.clone());
+                if self.series.take().is_some() {
+                    self.chat = agent::Chat::new(cx);
+                    session.document = None;
+                    self.selected = None;
+                    self.issues = false;
+                    self.scroll = UniformListScrollHandle::new();
+                    self.tabs = Default::default();
+                    self.tree = Default::default();
+                    if let Some(c) = &mut session.config {
+                        c.select_profile(c.file.default_profile.clone())
+                    }
                 }
-                session.document = Some(*doc);
-                self.issues = false;
-                self.selected = None;
-                self.scroll = UniformListScrollHandle::new();
+                if !self.open_tab(doc.input.document.path.clone(), cx) {
+                    self.session.document = Some(*doc);
+                }
             }
             Outcome::Config(config) => {
                 session.config = Some(*config);
@@ -657,24 +689,7 @@ impl Render for Workspace {
                     )
                     .on_mouse_down(gpui::MouseButton::Right, |e, w, _| {
                         w.show_window_menu(e.position)
-                    })
-                    .when(
-                        self.session.document.is_some() && self.app_menu.is_none(),
-                        |el| {
-                            el.child(div().text_color(t.muted).child("/"))
-                                .child(icon("file", t.muted).size(px(14.)))
-                        },
-                    )
-                    .child(
-                        div().flex_1().min_w_0().truncate().child(
-                            self.session
-                                .document
-                                .as_ref()
-                                .and_then(|d| d.input.document.path.file_name())
-                                .map(|n| n.to_string_lossy().into_owned())
-                                .unwrap_or_default(),
-                        ),
-                    ),
+                    }),
             )
             .when(!editing, |el| {
                 el.child(
@@ -727,7 +742,7 @@ impl Render for Workspace {
                     } else if let Some(e) = &self.memory {
                         self.memory_panel(e, cx).bg(t.bg)
                     } else {
-                        self.preview_panel(cx)
+                        self.editor_area(cx)
                     })
                     .when(
                         self.series.as_ref().is_some_and(|s| !s.snapshot.collapsed)
@@ -827,6 +842,12 @@ impl Render for Workspace {
                     if matches!(key.key.as_str(), "up" | "down" | "escape" | "enter") {
                         cx.stop_propagation();
                     }
+                } else if key.modifiers.control
+                    && matches!(key.key.as_str(), "w" | "tab")
+                    && view.editor.is_none()
+                {
+                    view.tab_key(key.key == "w", key.modifiers.shift, cx);
+                    cx.stop_propagation();
                 } else if key.modifiers.control && key.key == "p" {
                     view.launch(!key.modifiers.shift && view.editor.is_none(), window, cx);
                 } else if key.modifiers.control && key.key == "," {

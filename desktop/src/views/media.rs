@@ -21,32 +21,27 @@ impl Workspace {
         cx.notify()
     }
 
-    pub(super) fn select_episode(&mut self, cx: &mut Context<Self>) {
-        self.preview_episode(cx);
-        let Some(s) = &self.series else { return };
-        let Some(ep) = s
-            .snapshot
-            .episodes
-            .iter()
-            .find(|e| Some(&e.id) == s.snapshot.current.as_ref())
-        else {
+    pub(super) fn select_episode(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(s) = &mut self.series else { return };
+        let Some(ep) = s.snapshot.episodes.iter().find(|ep| ep.id == id) else {
             return;
         };
-        if let [EpisodeSource::Media(path)] = ep.choices.as_slice()
-            && ep.original.is_none()
-        {
-            self.ask_episode_media(&path.clone(), cx)
+        if ep.source.is_none() {
+            if let [EpisodeSource::Media(path)] = ep.choices.as_slice() {
+                let path = path.clone();
+                self.ask_episode_media(id, &path, cx);
+            } else {
+                self.show_files(cx);
+                self.session.message = Some(format!("Choose a source for {id} in Files."));
+            }
+            return;
         }
+        s.snapshot.current = Some(id.into());
+        self.load_episode(false, cx)
     }
-
-    pub(super) fn ask_episode_media(&mut self, path: &Path, cx: &mut Context<Self>) {
+    pub(super) fn ask_episode_media(&mut self, id: &str, path: &Path, cx: &mut Context<Self>) {
         let Some(s) = &self.series else { return };
-        let Some(ep) = s
-            .snapshot
-            .episodes
-            .iter()
-            .find(|e| Some(&e.id) == s.snapshot.current.as_ref())
-        else {
+        let Some(ep) = s.snapshot.episodes.iter().find(|ep| ep.id == id) else {
             return;
         };
         if s.snapshot.queue.pending.contains(&ep.id) {
@@ -99,8 +94,10 @@ impl Workspace {
             });
             ep.original = output.strip_prefix(&s.root).ok().map(PathBuf::from);
             ep.approximate = coarse;
-            if s.snapshot.current.as_ref() == Some(&id) {
+            s.snapshot.current = Some(id);
+            {
                 self.preview_id += 1;
+                self.open_tab(doc.input.document.path.clone(), cx);
                 self.session.document = Some(*doc);
                 self.selected = None;
                 self.scroll = UniformListScrollHandle::new();

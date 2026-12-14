@@ -289,7 +289,7 @@ impl Workspace {
     }
 
     pub(super) fn translate(&mut self, cx: &mut Context<Self>) {
-        if self.series.is_some() {
+        if self.series.is_some() && self.session.document.is_some() {
             self.enqueue("Current", cx);
             return;
         }

@@ -49,7 +49,7 @@ impl Workspace {
             self.persist();
         }
     }
-    pub(super) fn attach(&mut self, s: Box<Series>, cx: &mut Context<Self>) {
+    pub(super) fn attach(&mut self, mut s: Box<Series>, cx: &mut Context<Self>) {
         self.local.speech = s.settings.speech.clone();
         self.checked.clear();
         self.queue_view = false;
@@ -72,6 +72,11 @@ impl Workspace {
             c.overrides.translation.mode = o.mode;
             c.overrides.output.bilingual = o.bilingual;
         }
+        self.tree = tree::Tree::new(&s);
+        self.tabs = Default::default();
+        self.files_view = true;
+        s.snapshot.collapsed = false;
+        s.snapshot.current = None;
         self.series = Some(s);
         self.preview_id += 1;
         self.session.document = None;
@@ -81,14 +86,12 @@ impl Workspace {
         cx.notify();
     }
     pub(super) fn show_files(&mut self, cx: &mut Context<Self>) {
-        self.preview_id += 1;
-        self.report = None;
-        self.memory = None;
-        self.session.document = None;
-        self.selected = None;
-        self.issues = false;
-        self.options = false;
-        cx.notify();
+        self.files_view = true;
+        if let Some(s) = &mut self.series {
+            s.snapshot.collapsed = false;
+        }
+        self.persist();
+        cx.notify()
     }
     pub(super) fn select_file(&mut self, id: &str, src: &EpisodeSource, cx: &mut Context<Self>) {
         let Some(s) = &mut self.series else { return };
@@ -115,16 +118,16 @@ impl Workspace {
             cx.notify();
             return;
         }
-        s.snapshot.current = Some(id.into());
         if !locked {
             if let EpisodeSource::Media(path) = src {
-                self.ask_episode_media(path, cx);
+                self.ask_episode_media(id, path, cx);
                 return;
             }
             ep.source = Some(src.clone());
             ep.original = None;
         }
-        self.preview_episode(cx)
+        s.snapshot.current = Some(id.into());
+        self.load_episode(false, cx)
     }
     pub(super) fn toggle_browser(&mut self, cx: &mut Context<Self>) {
         if let Some(s) = &mut self.series {
@@ -134,16 +137,11 @@ impl Workspace {
         }
     }
     pub(super) fn preview_episode(&mut self, cx: &mut Context<Self>) {
-        self.preview_id += 1;
-        self.memory = None;
+        self.load_episode(true, cx)
+    }
+    pub(super) fn load_episode(&mut self, reload: bool, cx: &mut Context<Self>) {
         self.report = None;
-        let id = self.preview_id;
-        self.session.document = None;
-        self.issues = false;
-        self.selected = None;
-        self.scroll = UniformListScrollHandle::new();
-        self.persist();
-        cx.notify();
+        self.memory = None;
         let Some(s) = &self.series else { return };
         let Some(ep) = s
             .snapshot
@@ -153,9 +151,7 @@ impl Workspace {
         else {
             return;
         };
-        if let Some(ix) = s.snapshot.scroll.get(&ep.id) {
-            self.scroll.scroll_to_item(*ix, gpui::ScrollStrategy::Top);
-        }
+        let top = s.snapshot.scroll.get(&ep.id).copied();
         let path = match &ep.source {
             Some(EpisodeSource::Subtitle(p)) => p,
             _ => match &ep.original {
@@ -165,6 +161,16 @@ impl Workspace {
         };
         let path = s.root.join(path);
         let saved = ep.output.as_ref().map(|p| s.root.join(p));
+        if self.open_tab(path.clone(), cx) && !reload {
+            return;
+        }
+        self.preview_id += 1;
+        let id = self.preview_id;
+        if self.session.document.is_none()
+            && let Some(ix) = top
+        {
+            self.scroll.scroll_to_item(ix, gpui::ScrollStrategy::Top);
+        }
         let task = cx.background_executor().spawn(async move {
             let mut out = Command::Open(path).execute(&Default::default())?;
             if let (Outcome::Opened(doc), Some(p)) = (&mut out, saved) {
@@ -185,7 +191,9 @@ impl Workspace {
                             }
                             v.session.document = Some(*d)
                         }
-                        Err(e) => v.session.error = Some(tasks::message(&e)),
+                        Err(e) => {
+                            v.session.error = Some(tasks::message(&e));
+                        }
                         _ => (),
                     }
                     cx.notify()
@@ -291,7 +299,9 @@ impl Workspace {
         ep.output = out.strip_prefix(&s.root).ok().map(PathBuf::from);
         ep.original = path.strip_prefix(&s.root).ok().map(PathBuf::from);
         ep.state = JobState::Completed;
-        if a.current == a.queue.running {
+        if let Some(d) = self.tabs.background(&path) {
+            d.result = Some(result);
+        } else if a.current == a.queue.running && self.tabs.active_path().is_some() {
             if ep.revision == 0
                 && let Some(d) = &mut self.session.document
             {
@@ -335,7 +345,7 @@ impl Workspace {
             a.queue.pending.len()
         )
     }
-    pub(super) fn browser(&self, cx: &Context<Self>) -> Div {
+    pub(super) fn episodes(&self, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let Some(s) = &self.series else { return div() };
         let a = &s.snapshot;
@@ -424,16 +434,7 @@ impl Workspace {
                             .when(current, |e| e.bg(t.tint).text_color(t.accent))
                             .child(div().truncate().child(id.clone()))
                             .child(div().text_xs().text_color(t.muted).child(state))
-                            .on_click(cx.listener(move |v, _, _, cx| {
-                                let top = v.top_row();
-                                if let Some(w) = &mut v.series {
-                                    if let Some(old) = w.snapshot.current.clone() {
-                                        w.snapshot.scroll.insert(old, top);
-                                    }
-                                    w.snapshot.current = Some(id.clone());
-                                    v.select_episode(cx)
-                                }
-                            })),
+                            .on_click(cx.listener(move |v, _, _, cx| v.select_episode(&id, cx))),
                     ),
             );
             if self.queue_view {
@@ -536,44 +537,11 @@ impl Workspace {
             }
         }
         let mut panel = column()
-            .bg(t.surface)
-            .relative()
-            .w(px(self.left))
-            .child(self.splitter(false, cx))
-            .flex_none()
-            .h_full()
             .p_3()
             .gap_2()
-            .border_r_1()
-            .border_color(t.line)
-            .child(
-                div()
-                    .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(t.muted)
-                    .child(if self.queue_view {
-                        "TRANSLATION QUEUE"
-                    } else {
-                        "EPISODES"
-                    }),
-            )
+            .min_h_0()
+            .flex_1()
             .child(div().text_xs().text_color(t.muted).child(self.totals(s)))
-            .child(
-                button(
-                    t,
-                    "queue",
-                    if self.queue_view {
-                        "Episodes"
-                    } else {
-                        "Translation queue"
-                    },
-                    true,
-                )
-                .on_click(cx.listener(|v, _, _, cx| {
-                    v.queue_view = !v.queue_view;
-                    cx.notify()
-                })),
-            )
             .child(
                 row()
                     .gap_1()

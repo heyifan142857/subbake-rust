@@ -23,6 +23,7 @@ input=sample.srt
 if [[ "${2:-}" == series ]]; then
     mkdir -p "Series/Season 01"
     cp sample.srt "Series/Season 01/E01.en.srt"
+    cp sample.srt "Series/Season 01/E02.en.srt"
     input=Series
 fi
 printf 'version = 4\n[defaults.backend]\nid = "mock"\nmodel = "mock-zh"\n' > subbake.toml
@@ -49,6 +50,27 @@ else
     window="$(timeout 30 xdotool search --sync --onlyvisible --name '^SubBake$' | head -n1)"
 fi
 xdotool windowfocus "$window"
+if [[ "$input" == Series ]]; then
+    # Opening a directory leaves the editor empty. Open two documents and
+    # return to the first tab before translating it.
+    for _ in {1..80}; do
+        kill -0 "$app"
+        xdotool key ctrl+p
+        sleep 0.15
+        xdotool key Return
+        sleep 0.2
+        [[ -s Series/.subbake/workspace-state.json ]] && break
+    done
+    test -s Series/.subbake/workspace-state.json
+    xdotool key ctrl+p
+    sleep 0.2
+    xdotool key Down Return
+    sleep 0.3
+    grep -Eq '"current":[[:space:]]*"S01E02"' Series/.subbake/workspace-state.json
+    xdotool key ctrl+Tab
+    sleep 0.2
+    grep -Eq '"current":[[:space:]]*"S01E01"' Series/.subbake/workspace-state.json
+fi
 for _ in {1..60}; do
     kill -0 "$app"
     if [[ "$input" == Series ]]; then

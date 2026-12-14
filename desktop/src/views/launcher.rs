@@ -14,7 +14,7 @@ enum Action {
     Quality,
     Options,
     Recent(PathBuf),
-    Episode(String),
+    Source(String, subbake_app::workspace::EpisodeSource),
 }
 struct Item {
     name: String,
@@ -95,6 +95,7 @@ impl Workspace {
             Action::Queue => {
                 if let Some(s) = &mut self.series {
                     s.snapshot.collapsed = false;
+                    self.files_view = false;
                     self.queue_view = true;
                     self.persist()
                 }
@@ -110,15 +111,7 @@ impl Workspace {
                     self.run(Command::Open(path.clone()), cx)
                 }
             }
-            Action::Episode(id) => {
-                let top = self.top_row();
-                if let Some(s) = &mut self.series {
-                    if let Some(old) = s.snapshot.current.replace(id.clone()) {
-                        s.snapshot.scroll.insert(old, top);
-                    }
-                    self.select_episode(cx)
-                }
-            }
+            Action::Source(id, source) => self.select_file(id, source, cx),
         }
         cx.notify()
     }
@@ -134,17 +127,14 @@ impl Workspace {
         } else if quick {
             if let Some(w) = &self.series {
                 for e in &w.snapshot.episodes {
-                    let name = e
-                        .source
-                        .as_ref()
-                        .map(|s| s.label())
-                        .unwrap_or_else(|| "Needs attention".into());
-                    result.push(Item::new(
-                        format!("{}   {name}", e.id),
-                        "",
-                        "cc",
-                        Action::Episode(e.id.clone()),
-                    ));
+                    for source in &e.choices {
+                        result.push(Item::new(
+                            format!("{}   {}", e.id, source.label()),
+                            "",
+                            "file",
+                            Action::Source(e.id.clone(), source.clone()),
+                        ));
+                    }
                 }
             }
             if self.idle() {
@@ -173,12 +163,7 @@ impl Workspace {
             result.push(Item::new("Toggle Agent", "Ctrl J", "star", Action::Agent));
             if self.series.is_some() {
                 result.push(Item::new("Workspace files", "", "folder", Action::Files));
-                result.push(Item::new(
-                    "Toggle episodes",
-                    "Ctrl B",
-                    "cc",
-                    Action::Browser,
-                ));
+                result.push(Item::new("Toggle sidebar", "Ctrl B", "cc", Action::Browser));
                 result.push(Item::new("Translation queue", "", "hist", Action::Queue));
                 if self.idle() {
                     result.push(Item::new("Season QA", "", "check", Action::Quality));

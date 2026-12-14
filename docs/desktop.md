@@ -100,10 +100,20 @@ stored locally in `$XDG_STATE_HOME/subbake/studio.json` (default
 ## Series folders
 
 Use **Open folder**, Ctrl+Shift+O or `sbake-gui /path/to/series`.
-Ctrl+B toggles the episode browser. Drag the inner edge to resize either panel.
-Opening a folder lists supported files by relative path without probing
-media or loading a subtitle. Use **Workspace files** in the top-left menu
-to return to the list. Select a subtitle to preview it. Selecting a media
+Ctrl+B toggles the sidebar. Drag the inner edge to resize either panel.
+Opening a folder shows a collapsible **Files** tree in the left sidebar.
+The center stays empty until you open a file. Select **Episodes** for
+source and season controls or **Queue** to review jobs.
+
+Select a subtitle in the tree or press Ctrl+P to open a tab. Selecting the
+same path again focuses the existing tab. Ctrl+Tab and Ctrl+Shift+Tab cycle
+through tabs. Ctrl+W, middle-click or the close icon closes a tab. Tabs
+keep separate subtitle scroll positions, selections and issue views for the
+current session. Closing a tab leaves queued jobs alone. Opening a different
+workspace starts a new set of tabs. Standalone files can also share a tab
+strip. The subtitle comparison remains read-only.
+
+Opening a folder does not probe media. Selecting a media
 file prompts before inspecting tracks. Choose **Check tracks** to run
 ffprobe, then choose an embedded text track for extraction or an audio
 track for local transcription. Escape cancels the prompt. Neither step
