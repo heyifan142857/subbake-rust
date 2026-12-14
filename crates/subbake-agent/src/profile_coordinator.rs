@@ -100,8 +100,8 @@ impl<'a> ProfileCoordinator<'a> {
                 let settings = self.settings_for_profile(&config, Some(name))?;
                 Ok(ProfileChoice {
                     name: name.clone(),
-                    provider: settings.backend.id,
-                    model: settings.backend.model,
+                    provider: settings.decision_config().id,
+                    model: settings.decision_config().model,
                     active: active == Some(name.as_str()),
                     create: false,
                 })
@@ -123,6 +123,7 @@ impl<'a> ProfileCoordinator<'a> {
             (
                 self.project_root.join("subbake.toml"),
                 ConfigFile {
+                    desktop: None,
                     version: CONFIG_VERSION,
                     default_profile: None,
                     defaults: SettingsOverrides::default(),
@@ -173,8 +174,8 @@ fn picker_choices_for(
                 .map_err(subbake_adapters::AdapterError::from)?;
             Ok(ProfileChoice {
                 name: name.clone(),
-                provider: settings.backend.id,
-                model: settings.backend.model,
+                provider: settings.decision_config().id,
+                model: settings.decision_config().model,
                 active: active == Some(name.as_str()),
                 create: false,
             })

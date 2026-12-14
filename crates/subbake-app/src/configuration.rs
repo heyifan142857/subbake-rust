@@ -39,7 +39,7 @@ pub fn load(path: &Path) -> AppResult<ConfigFile> {
     }
 }
 
-/// Only non-secret fields are editable. Stored credentials are never copied into the form.
+/// A metadata-only edit preserves the current credential.
 #[derive(Clone)]
 pub struct BackendEdit {
     pub name: String,
@@ -71,9 +71,12 @@ pub struct Preferences {
 }
 
 pub enum SettingsEdit {
+    Provider(Box<ProviderEdit>),
+    Agent(Option<String>, bool),
     Backend(BackendEdit),
     Profile(ProfileEdit),
     Preferences(Preferences),
+    Translation(Preferences, Option<String>, Option<String>),
 }
 
 fn field(path: &[&'static str], value: Option<ConfigScalar>) -> ConfigFieldUpdate {
@@ -91,7 +94,84 @@ fn string(key: &'static str, value: Option<String>) -> ConfigFieldUpdate {
 pub fn save(path: &Path, edit: SettingsEdit) -> AppResult<ConfigFile> {
     use ConfigScalar::{Boolean, Integer, String as Text};
     let mut root = Vec::new();
-    let (section, fields) = match edit {
+    let mut extra = vec![];
+    let edit = match edit {
+        SettingsEdit::Translation(p, t, r) => {
+            extra = vec![string("translator", t), string("reviewer", r)];
+            SettingsEdit::Preferences(p)
+        }
+        e => e,
+    };
+    let mut pending = None;
+    let (section, mut fields) = match edit {
+        SettingsEdit::Translation(..) => unreachable!(),
+        SettingsEdit::Agent(name, disable) => (
+            ConfigSection::Defaults,
+            vec![
+                field(&["agent", "backend"], name.map(Text)),
+                field(
+                    &["agent", "disable_thinking"],
+                    disable.then_some(Boolean(true)),
+                ),
+            ],
+        ),
+        SettingsEdit::Provider(edit) => {
+            let ProviderEdit {
+                name,
+                mut config,
+                replace_key,
+                use_for_translation,
+            } = *edit;
+            validate_provider(&config, true)?;
+            if replace_key {
+                let key = config
+                    .api_key
+                    .take()
+                    .filter(|v| {
+                        !v.is_empty()
+                            && v.len() <= 2048
+                            && !v.contains(['\r', '\n', '\0'])
+                            && !is_reference(v)
+                    })
+                    .ok_or_else(|| AppError::invalid_input("Enter a valid API key"))?;
+                let reference = subbake_adapters::credentials::new_reference()?;
+                config.api_key = Some(reference.clone());
+                pending = Some((config.clone(), reference, key));
+            } else if config.api_key.is_some()
+                && load(path)?
+                    .backends
+                    .get(&name)
+                    .and_then(|b| b.api_key.as_ref())
+                    != config.api_key.as_ref()
+            {
+                return Err(AppError::invalid_input(
+                    "Credentials changed. Reopen settings.",
+                ));
+            }
+            if use_for_translation {
+                root.push(field(&["defaults", "translator"], Some(Text(name.clone()))));
+            }
+            let mut key = string("api_key", config.api_key);
+            key.secret = true;
+            (
+                ConfigSection::Backend(name),
+                vec![
+                    string("id", Some(config.id)),
+                    string("model", Some(config.model)),
+                    string("api_format", config.api_format.map(|f| f.as_str().into())),
+                    string("base_url", config.base_url),
+                    string("endpoint_url", config.endpoint_url),
+                    string("api_key_env", config.api_key_env),
+                    key,
+                    string("auth_header", config.auth_header),
+                    string("auth_prefix", config.auth_prefix),
+                    field(
+                        &["timeout_seconds"],
+                        Some(ConfigScalar::Float(config.timeout_seconds)),
+                    ),
+                ],
+            )
+        }
         SettingsEdit::Backend(b) => {
             if b.id.trim().is_empty()
                 || b.model.trim().is_empty()
@@ -175,6 +255,7 @@ pub fn save(path: &Path, edit: SettingsEdit) -> AppResult<ConfigFile> {
             )
         }
     };
+    fields.extend(extra);
     let prepared =
         prepare_config_sections(path, &[(section, &fields), (ConfigSection::Root, &root)])?;
     let config = prepared.config();
@@ -183,7 +264,160 @@ pub fn save(path: &Path, edit: SettingsEdit) -> AppResult<ConfigFile> {
         config.resolve(Some(name), SettingsOverrides::default())?;
     }
     let config = config.clone();
+    if let Some((config, reference, key)) = pending {
+        subbake_adapters::credentials::access(&config, &reference, Some(&key))?;
+    }
     prepared.commit(path)?;
     Ok(config)
 }
 pub use subbake_adapters::migrate_v3;
+
+fn user_config() -> AppResult<PathBuf> {
+    PlatformPaths::config_dir()
+        .map(|dir| dir.join("subbake/config.toml"))
+        .ok_or_else(|| AppError::invalid_input("No user configuration directory"))
+}
+
+pub fn desktop_settings<T: serde::de::DeserializeOwned>() -> AppResult<Option<T>> {
+    load(&user_config()?)?
+        .desktop
+        .map(|table| {
+            table
+                .try_into()
+                .map_err(|_| AppError::invalid_input("Invalid desktop settings"))
+        })
+        .transpose()
+}
+
+pub fn save_desktop<T: serde::Serialize>(settings: &T) -> AppResult<()> {
+    save_desktop_at(&user_config()?, settings)
+}
+
+fn save_desktop_at<T: serde::Serialize>(path: &Path, settings: &T) -> AppResult<()> {
+    let table = toml::Table::try_from(settings)
+        .map_err(|_| AppError::invalid_input("Invalid preferences"))?;
+    let mut changes = Vec::new();
+    for name in ["dark", "corners", "motion", "shell", "material", "opacity"] {
+        let value = match table.get(name) {
+            Some(toml::Value::Boolean(b)) => Some(ConfigScalar::Boolean(*b)),
+            Some(toml::Value::String(s)) => Some(ConfigScalar::String(s.clone())),
+            Some(toml::Value::Integer(i)) => Some(ConfigScalar::Integer(*i)),
+            None => None,
+            _ => return Err(AppError::invalid_input("Invalid preference type")),
+        };
+        changes.push(field(&["desktop", name], value));
+    }
+    prepare_config_sections(path, &[(ConfigSection::Root, &changes)])?.commit(path)
+}
+
+pub use subbake_adapters::{credentials::is_reference, default_api_key_env};
+
+pub struct ProviderEdit {
+    pub name: String,
+    pub config: BackendConfig,
+    pub replace_key: bool,
+    pub use_for_translation: bool,
+}
+
+fn validate_provider(config: &BackendConfig, require_model: bool) -> AppResult<()> {
+    if config.id.is_empty() || (require_model && config.model.is_empty()) {
+        return Err(AppError::invalid_input("Enter a provider ID and model"));
+    }
+    if config.id != "mock" && config.base_url.is_none() && config.endpoint_url.is_none() {
+        return Err(AppError::invalid_input(
+            "Enter an API host or an endpoint URL",
+        ));
+    }
+    for url in [&config.base_url, &config.endpoint_url]
+        .into_iter()
+        .flatten()
+    {
+        if !validate_backend_url(url) {
+            return Err(AppError::invalid_input(
+                "Use a service URL without credentials",
+            ));
+        }
+    }
+    if let Some(name) = &config.api_key_env
+        && (name.is_empty()
+            || name.starts_with(|c: char| c.is_ascii_digit())
+            || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+    {
+        return Err(AppError::invalid_input(
+            "Enter a variable name, not the API key",
+        ));
+    }
+    if !config.timeout_seconds.is_finite() || !(1.0..=86400.).contains(&config.timeout_seconds) {
+        return Err(AppError::invalid_input(
+            "Timeout must be between 1 and 86400 seconds",
+        ));
+    }
+    if require_model {
+        config.validate()?;
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ProbeKind {
+    ListModels,
+    Generate,
+}
+pub fn probe(
+    mut config: BackendConfig,
+    kind: ProbeKind,
+    cx: &crate::TaskContext,
+) -> AppResult<Option<Vec<String>>> {
+    validate_provider(&config, kind == ProbeKind::Generate)?;
+    if config.id != "mock" {
+        if config.api_key.is_none() {
+            let name = config
+                .api_key_env
+                .as_deref()
+                .or_else(|| default_api_key_env(&config.id));
+            if subbake_adapters::resolve_env_var(name).is_none() {
+                return Err(AppError::invalid_input(match name {
+                    Some(n) => {
+                        format!("{n} is not set. Paste a key or restart with this variable set.")
+                    }
+                    None => "API key is missing".into(),
+                }));
+            }
+        }
+        config.api_key = Some(config.require_key()?);
+        if kind == ProbeKind::ListModels {
+            return subbake_adapters::llm_backends::list_models(&config, &cx.cancellation)
+                .map(Some);
+        }
+    }
+    crate::management::check_provider(crate::management::ProviderCheckRequest { config }, cx)
+        .map_err(|error| match error {
+            AppError::Core(_) => AppError::invalid_input(
+                "The model did not return the expected JSON. Check its API format and model ID.",
+            ),
+            other => other,
+        })?;
+    Ok(None)
+}
+
+#[test]
+fn desktop_updates_preserve_provider_settings_and_comments() -> AppResult<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("config.toml");
+    std::fs::write(
+        &path,
+        "version=4\n[desktop]\nshell='/bin/sh'\nopacity=80 # custom\n[backends.test]\nid='mock'\nmodel='demo'\n",
+    )?;
+    save_desktop_at(
+        &path,
+        &serde_json::json!({"opacity":91,"dark":true,"recent":["private"]}),
+    )?;
+    let text = std::fs::read_to_string(&path)?;
+    assert!(text.contains("# custom") && !text.contains("private"));
+    let file = load(&path)?;
+    assert_eq!(file.backends["test"].model.as_deref(), Some("demo"));
+    let desktop = file.desktop.expect("desktop");
+    assert!(!desktop.contains_key("shell"));
+    assert_eq!(desktop["opacity"].as_integer(), Some(91));
+    Ok(())
+}

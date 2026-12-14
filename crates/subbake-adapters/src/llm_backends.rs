@@ -94,19 +94,7 @@ pub fn build_openai_batch_client(
             "overnight batches require base_url rather than endpoint_url so /files and /batches can be addressed safely",
         ));
     }
-    let key = config
-        .resolved_api_key()
-        .ok_or_else(|| AdapterError::Authentication {
-            message: format!(
-                "Missing API key for {} provider. Set --api-key, api_key, or api_key_env.",
-                config.display_name
-            ),
-        })?;
-    if key.contains(['\r', '\n']) {
-        return Err(AdapterError::invalid_input(
-            "authentication header value must not contain CR/LF",
-        ));
-    }
+    let key = config.require_key()?;
     Ok(OpenAiBatchClient {
         config: config.clone(),
         format,
@@ -322,19 +310,7 @@ pub fn build_protocol_backend(
     let format = config
         .api_format
         .ok_or_else(|| AdapterError::invalid_input("api_format is required"))?;
-    let key = config
-        .resolved_api_key()
-        .ok_or_else(|| AdapterError::Authentication {
-            message: format!(
-                "Missing API key for {} provider. Set --api-key, api_key, or api_key_env.",
-                config.display_name
-            ),
-        })?;
-    if key.contains(['\r', '\n']) {
-        return Err(AdapterError::invalid_input(
-            "authentication header value must not contain CR/LF",
-        ));
-    }
+    let key = config.require_key()?;
     Ok(Box::new(ProtocolAdapter {
         config: config.clone(),
         format,
@@ -416,13 +392,14 @@ impl ProtocolAdapter {
             }
         };
         continuation.call_ids.clear();
-        let payload = native_request_body(
+        let mut payload = native_request_body(
             self.format,
             &self.config.model,
             &continuation,
             &tools,
             &choice,
         );
+        apply_reasoning_policy(self.format, &self.config, request.reasoning, &mut payload);
         Ok((payload, continuation, request.response_contract))
     }
 
@@ -731,6 +708,52 @@ fn parse_translation_line(v: &Value, index: usize) -> CoreResult<TranslationLine
         translation: translation.to_owned(),
     })
 }
+/// List models without generating tokens or following redirects with credentials.
+pub fn list_models(
+    config: &BackendConfig,
+    cancellation: &CancellationGuard,
+) -> AdapterResult<Vec<String>> {
+    cancellation.check()?;
+    let format = config
+        .api_format
+        .ok_or_else(|| AdapterError::invalid_input("Choose an API format"))?;
+    let base = config
+        .base_url
+        .as_deref()
+        .filter(|s| crate::config_edit::validate_backend_url(s))
+        .ok_or_else(|| AdapterError::invalid_input("Set the API host to list models"))?;
+    let url = format!("{}/models", base.trim_end_matches('/'));
+    let key = config.require_key()?;
+    let client = client(config.timeout_seconds.clamp(1., 30.))?;
+    let runtime = Runtime::new()?;
+    let json = runtime.block_on(send_json(
+        || authenticate(format, config, &key, client.get(&url)),
+        "Provider",
+        cancellation,
+        false,
+    ))?;
+    let items = json["data"]
+        .as_array()
+        .or_else(|| json["models"].as_array())
+        .ok_or_else(|| {
+            AdapterError::invalid_input(
+                "This service does not provide a model list. Enter a model ID manually.",
+            )
+        })?;
+    let mut models: Vec<_> = items
+        .iter()
+        .filter_map(|item| item["id"].as_str().or_else(|| item["name"].as_str()))
+        .map(|s| s.trim_start_matches("models/"))
+        .filter(|s| {
+            !s.is_empty() && s.len() <= 200 && !s.contains(char::is_control) && !s.contains(&key)
+        })
+        .map(str::to_owned)
+        .collect();
+    models.sort();
+    models.dedup();
+    Ok(models)
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;

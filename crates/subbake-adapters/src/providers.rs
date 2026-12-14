@@ -43,6 +43,7 @@ pub struct BackendConfig {
     /// Stable profile identifier. It never selects a protocol.
     pub id: String,
     pub display_name: String,
+    pub disable_thinking: bool,
     pub api_format: Option<ApiFormat>,
     pub model: String,
     pub base_url: Option<String>,
@@ -62,6 +63,7 @@ impl BackendConfig {
         let id = provider.into();
         Self {
             display_name: id.clone(),
+            disable_thinking: false,
             id,
             api_format: None,
             model: model.into(),
@@ -75,10 +77,30 @@ impl BackendConfig {
         }
     }
     pub fn resolved_api_key(&self) -> Option<String> {
-        self.api_key
-            .clone()
-            .or_else(|| resolve_env_var(self.api_key_env.as_deref()))
-            .or_else(|| resolve_env_var(default_api_key_env(&self.id)))
+        self.require_key().ok()
+    }
+    pub fn require_key(&self) -> AdapterResult<String> {
+        if let Some(key) = self.api_key.as_deref().and_then(non_empty_string) {
+            if crate::credentials::is_reference(key) {
+                return crate::credentials::access(self, key, None);
+            }
+            if key.contains(['\r', '\n']) {
+                return Err(AdapterError::invalid_input("Invalid API key"));
+            }
+            return Ok(key.into());
+        }
+        let name = self
+            .api_key_env
+            .as_deref()
+            .or_else(|| default_api_key_env(&self.id));
+        let value =
+            resolve_env_var(name).or_else(|| resolve_env_var(default_api_key_env(&self.id)));
+        match value {
+            Some(key) if !key.contains(['\r', '\n']) => Ok(key),
+            _ => Err(AdapterError::Authentication {
+                message: "Missing API key. Set api_key or api_key_env.".into(),
+            }),
+        }
     }
     pub fn validate(&self) -> AdapterResult<()> {
         if self.id.trim().is_empty() || self.model.trim().is_empty() {

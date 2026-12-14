@@ -62,8 +62,8 @@ fn run_tui_with_engine(mut engine: AgentEngine, open_session_picker: bool) -> Cl
     let mut tui = SubBakeTui::new()?;
     tui.set_startup_info(StartupInfo {
         version: crate::version::build_identity(),
-        provider: startup_settings.backend.id,
-        model: startup_settings.backend.model,
+        provider: startup_settings.decision_config().id,
+        model: startup_settings.decision_config().model,
         config: config_path
             .as_deref()
             .map(display_config_path)
@@ -279,8 +279,8 @@ fn run_tui_with_engine(mut engine: AgentEngine, open_session_picker: bool) -> Cl
             if *after == ConfigApplyAfter::Close {
                 Ok(TuiInteraction::ConfigClosed {
                     message: result,
-                    provider: settings.backend.id,
-                    model: settings.backend.model,
+                    provider: settings.decision_config().id,
+                    model: settings.decision_config().model,
                     cache_enabled: settings.translation.use_cache,
                 })
             } else {
@@ -296,7 +296,7 @@ fn run_tui_with_engine(mut engine: AgentEngine, open_session_picker: bool) -> Cl
         } else if requested_session.is_some() || changed_session {
             let profile = engine.active_profile();
             let model = resolved_settings(config_path.as_deref(), profile)?
-                .backend
+                .decision_config()
                 .model;
             Ok(TuiInteraction::SessionChanged {
                 input_history: engine.input_history(),
@@ -318,7 +318,7 @@ fn run_tui_with_engine(mut engine: AgentEngine, open_session_picker: bool) -> Cl
             let profile = engine.active_profile();
             let settings = resolved_settings(config_path.as_deref(), profile)?;
             Ok(TuiInteraction::ModelChanged {
-                model: settings.backend.model,
+                model: settings.decision_config().model,
                 message: result,
             })
         } else if let Some(options) = session_options {
@@ -348,8 +348,8 @@ fn config_editor_interaction(
     Ok(TuiInteraction::ConfigEditor {
         message,
         snapshot: engine.config_editor_snapshot()?,
-        provider: settings.backend.id,
-        model: settings.backend.model,
+        provider: settings.decision_config().id,
+        model: settings.decision_config().model,
         cache_enabled: settings.translation.use_cache,
     })
 }

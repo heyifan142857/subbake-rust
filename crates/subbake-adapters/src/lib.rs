@@ -2,6 +2,7 @@ mod bitmap_ocr;
 pub mod command;
 pub mod config;
 pub mod config_edit;
+pub mod credentials;
 pub mod diagnostics;
 pub mod editing;
 pub mod embedded_subtitles;

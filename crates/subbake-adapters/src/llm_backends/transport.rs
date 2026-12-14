@@ -12,6 +12,7 @@ const MAX_TRANSPORT_RETRIES: usize = 2;
 
 pub(super) fn client(timeout: f64) -> AdapterResult<Client> {
     Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs_f64(timeout.max(1.0)))
         .build()
         .map_err(|error| AdapterError::from_http("LLM HTTP client", error))

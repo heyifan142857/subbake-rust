@@ -15,6 +15,9 @@ pub const CONFIG_VERSION: u64 = 4;
 #[serde(deny_unknown_fields)]
 pub struct ConfigFile {
     pub version: u64,
+    // Kept opaque so CLI and agent never interpret shell or window preferences.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub desktop: Option<toml::Table>,
     #[serde(default)]
     pub default_profile: Option<String>,
     #[serde(default)]
@@ -144,9 +147,26 @@ impl ConfigFile {
             }
             overrides.reviewer_backend = Some(backend);
         }
-        let settings = ResolvedSettings::default()
+        let decision = overrides
+            .agent
+            .backend
+            .as_ref()
+            .map(|name| {
+                let backend = self.backends.get(name).ok_or_else(|| {
+                    ConfigError::invalid(format!("unknown agent backend `{name}`"))
+                })?;
+                let mut settings = ResolvedSettings::default().backend;
+                crate::settings::apply_backend_overrides(&mut settings, backend.clone());
+                crate::settings::backend_config(&settings)
+                    .validate()
+                    .map_err(|e| ConfigError::invalid(e.to_string()))?;
+                Ok::<_, ConfigError>(settings)
+            })
+            .transpose()?;
+        let mut settings = ResolvedSettings::default()
             .with_overrides(overrides)
             .map_err(|error| ConfigError::invalid(error.to_string()))?;
+        settings.agent.decision = decision;
         Ok((settings, selected.map(str::to_owned)))
     }
 }
@@ -205,7 +225,20 @@ pub fn discover_config_path() -> Option<PathBuf> {
     }
     candidates.push(PathBuf::from("subbake.toml"));
     candidates.push(PathBuf::from(".subbake.toml"));
-    candidates.into_iter().find(|path| path.exists())
+    // A window-preferences-only file must not shadow an existing project config.
+    let mut files = candidates.into_iter().filter(|path| path.exists());
+    let first = files.next()?;
+    if first.is_absolute()
+        && let Some(local) = files.next()
+        && let Ok(c) = ConfigFile::load(&first)
+        && c.desktop.is_some()
+        && c.backends.is_empty()
+        && c.profiles.is_empty()
+        && c.defaults == SettingsOverrides::default()
+    {
+        return Some(local);
+    }
+    Some(first)
 }
 
 pub fn append_profile_snapshot(
@@ -523,6 +556,7 @@ mod tests {
     #[test]
     fn grouped_types_round_trip() {
         let config = ConfigFile {
+            desktop: None,
             version: CONFIG_VERSION,
             default_profile: Some("test".to_owned()),
             defaults: SettingsOverrides {

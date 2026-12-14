@@ -11,10 +11,11 @@ use subbake_core::{CancellationGuard, SharedProgress};
 pub fn build_decision_backend(
     settings: &subbake_adapters::ResolvedSettings,
 ) -> AdapterResult<Box<dyn subbake_core::ports::LlmBackend>> {
-    if settings.backend.id == "mock" {
+    let decision = settings.decision_config();
+    if decision.id == "mock" {
         Ok(Box::new(crate::EchoDecisionBackend::new("mock-decision")))
     } else {
-        subbake_adapters::build_backend(&settings.backend_config())
+        subbake_adapters::build_backend(&decision)
     }
 }
 

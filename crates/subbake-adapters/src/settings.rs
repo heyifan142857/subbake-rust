@@ -23,6 +23,9 @@ pub struct ResolvedSettings {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct AgentDomainSettings {
+    pub backend: Option<String>,
+    pub decision: Option<BackendSettings>,
+    pub disable_thinking: bool,
     pub max_steps: usize,
     pub auto_approve_commands: bool,
 }
@@ -118,6 +121,8 @@ pub struct SettingsOverrides {
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct AgentOverrides {
+    pub disable_thinking: Option<bool>,
+    pub backend: Option<String>,
     pub max_steps: Option<usize>,
     pub auto_approve_commands: Option<bool>,
 }
@@ -240,6 +245,8 @@ impl SettingsOverrides {
             },
             reviewer_backend: settings.reviewer_backend.as_ref().map(backend_overrides),
             agent: AgentOverrides {
+                backend: settings.agent.backend.clone(),
+                disable_thinking: settings.agent.disable_thinking.then_some(true),
                 max_steps: Some(settings.agent.max_steps),
                 auto_approve_commands: Some(settings.agent.auto_approve_commands),
             },
@@ -367,7 +374,14 @@ impl TranslationOverrides {
 
 impl AgentOverrides {
     fn merge(&mut self, other: Self) {
-        merge_optional_fields!(self, other, max_steps, auto_approve_commands);
+        merge_optional_fields!(
+            self,
+            other,
+            backend,
+            disable_thinking,
+            max_steps,
+            auto_approve_commands
+        );
     }
 }
 
@@ -446,6 +460,9 @@ impl Default for ResolvedSettings {
             },
             reviewer_backend: None,
             agent: AgentDomainSettings {
+                backend: None,
+                decision: None,
+                disable_thinking: false,
                 max_steps: 64,
                 auto_approve_commands: false,
             },
@@ -604,9 +621,17 @@ impl ResolvedSettings {
             self.transcription.speaker_labels = value;
         }
         let AgentOverrides {
+            disable_thinking,
+            backend,
             max_steps,
             auto_approve_commands,
         } = overrides.agent;
+        if let Some(disabled) = disable_thinking {
+            self.agent.disable_thinking = disabled;
+        }
+        if backend.is_some() {
+            self.agent.backend = backend;
+        }
         if let Some(value) = max_steps {
             self.agent.max_steps = value;
         }
@@ -840,19 +865,13 @@ impl ResolvedSettings {
     }
 
     pub fn backend_config(&self) -> BackendConfig {
-        BackendConfig {
-            id: self.backend.id.clone(),
-            display_name: self.backend.id.clone(),
-            api_format: self.backend.api_format,
-            model: self.backend.model.clone(),
-            api_key: self.backend.api_key.clone(),
-            api_key_env: self.backend.api_key_env.clone(),
-            base_url: self.backend.base_url.clone(),
-            endpoint_url: self.backend.endpoint_url.clone(),
-            auth_header: self.backend.auth_header.clone(),
-            auth_prefix: self.backend.auth_prefix.clone(),
-            timeout_seconds: self.backend.timeout_seconds,
-        }
+        backend_config(&self.backend)
+    }
+
+    pub fn decision_config(&self) -> BackendConfig {
+        let mut config = backend_config(self.agent.decision.as_ref().unwrap_or(&self.backend));
+        config.disable_thinking = self.agent.disable_thinking;
+        config
     }
 
     pub fn reviewer_backend_config(&self) -> Option<BackendConfig> {
@@ -953,7 +972,7 @@ impl ResolvedSettings {
     }
 }
 
-fn apply_backend_overrides(settings: &mut BackendSettings, overrides: BackendOverrides) {
+pub(crate) fn apply_backend_overrides(settings: &mut BackendSettings, overrides: BackendOverrides) {
     if let Some(value) = overrides.id {
         settings.id = value;
     }
@@ -986,10 +1005,11 @@ fn apply_backend_overrides(settings: &mut BackendSettings, overrides: BackendOve
     }
 }
 
-fn backend_config(settings: &BackendSettings) -> BackendConfig {
+pub(crate) fn backend_config(settings: &BackendSettings) -> BackendConfig {
     BackendConfig {
         id: settings.id.clone(),
         display_name: settings.id.clone(),
+        disable_thinking: false,
         api_format: settings.api_format,
         model: settings.model.clone(),
         api_key: settings.api_key.clone(),

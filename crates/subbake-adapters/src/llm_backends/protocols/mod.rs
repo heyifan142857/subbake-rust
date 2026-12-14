@@ -62,7 +62,9 @@ pub(super) fn apply_reasoning_policy(
     policy: ReasoningPolicy,
     body: &mut Value,
 ) {
-    if policy != ReasoningPolicy::Disabled || !config.id.eq_ignore_ascii_case("deepseek") {
+    if (!config.disable_thinking && policy != ReasoningPolicy::Disabled)
+        || !config.id.eq_ignore_ascii_case("deepseek")
+    {
         return;
     }
     if matches!(format, ApiFormat::AnthropicMessages | ApiFormat::OpenaiChat) {
