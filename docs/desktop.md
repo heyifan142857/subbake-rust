@@ -74,9 +74,11 @@ background opacity slider or use the step buttons for 1% adjustments.
 Reducing opacity in Solid switches to Transparent. Disable Animations
 for instant menus and Agent toggling. Frosted asks the compositor for background blur. If unsupported,
 the result depends on compositor transparency support. Maximized windows
-use square outer corners. The last eight paths and appearance settings are
-stored locally in `$XDG_STATE_HOME/subbake/studio.json` (default
-`~/.local/state/subbake/studio.json`). **Clear history** clears the paths.
+use square outer corners. Appearance and terminal preferences live under
+`[desktop]` in the user TOML file. The last eight paths are stored separately
+in `$XDG_STATE_HOME/subbake/recent.json` (default
+`~/.local/state/subbake/recent.json`). **Clear history** clears those paths.
+Studio does not read or migrate the old `studio.json` file.
 
 ## Panels and terminal
 
@@ -164,28 +166,45 @@ A changed target invalidates the pending review. A live profile can incur charge
 
 ## Settings
 
-Open the gear menu to edit the shared v4 TOML file or switch themes. The app
-checks the user configuration directory first (`$XDG_CONFIG_HOME/subbake/config.toml`
-or `~/.config/subbake/config.toml`), then `subbake.toml` and `.subbake.toml`
-in the launch directory. The first save creates the user file if none exists.
-If parsing fails, offline preview and checks remain available. Fix the file
-and select **Reload settings**.
+Open **Settings** with Ctrl+, or the top-left menu. Studio and the CLI share
+the v4 user configuration at `$XDG_CONFIG_HOME/subbake/config.toml` (default
+`~/.config/subbake/config.toml`). A missing user file or one containing only
+desktop preferences allows business settings to come from `subbake.toml` or
+`.subbake.toml` in the launch directory. Provider and profile edits update the
+selected file. Window and shell settings always use the user file. Project
+files cannot select a shell. Offline preview and checks remain available if
+the configuration fails to load.
 
-- **Backends** defines the local name, provider ID, model, API format and URL.
-  Enter only an environment variable name such as `OPENAI_API_KEY`. Restart
-  the app with that variable set. A hidden inline key takes precedence until
-  you remove it from the file.
-- **Profile** selects translation and review backends and the default profile.
-  Save before switching pages. The app validates settings and replaces the
-  file atomically, preserving comments and unrelated fields.
-- **Preferences** sets global or per-profile languages, strategy, concurrency,
-  caching and resume behavior. Examples include `Auto` for the source, `en`
-  and `zh-Hans`.
+### Set up a provider
+
+1. Select **Providers** and a saved entry or **Add provider**. Choose a preset
+   or **Custom**. Give each saved model a unique name. The first provider in
+   an empty configuration becomes the translation default.
+2. Paste the API key. The eye reveals it on request. New keys are saved with
+   `/usr/bin/secret-tool` in the Linux Secret Service keyring. Install
+   `libsecret-tools` on Ubuntu or `libsecret` on Fedora and unlock your keyring.
+   TOML contains an opaque reference. A failed keyring write stops the save.
+   Replacing a key leaves the previous keyring item intact. Existing inline
+   credentials stay inline until replaced.
+3. Alternatively choose **Advanced → Authentication → Environment variable**.
+   Enter a variable name such as `DEEPSEEK_API_KEY`. Launch Studio from an
+   environment that exports it. Saving this mode removes the inline key or
+   keyring reference from that provider.
+4. **Test & fetch models** requests the model list from the API host without
+   generating text. Pick a model or type an ID. **Test generation** sends a
+   small JSON request and may incur charges. Both actions use the unsaved
+   form. An endpoint override applies only to generation. Use direct service
+   URLs because provider requests do not follow redirects.
+5. Select **Save provider** before changing pages. Choose the translation
+   and review models under **Translation**, along with languages, strategy,
+   concurrency, caching and resume behavior. **Profiles** groups settings for
+   reuse. **Agent** selects a separate decision model. Inherit follows the
+   translation model. Thinking can be disabled for DeepSeek Chat and Messages.
+
 - **Local Models** lists Qwen snapshots and offers installation, verification,
   removal of managed snapshots, device selection and approximate timing.
   See [runtime setup](usage.md#local-speech-models). For standalone media, choose a track
   to save subtitles to a sibling `.source.srt` before translation.
-- **Connection test** checks the saved translator. A live request may incur charges.
 
 ## Architecture and checks
 

@@ -23,6 +23,7 @@ pub struct Input {
     layout: Vec<Row>,
     multi: bool,
     masked: bool,
+    pub stored_secret: bool,
 }
 
 fn byte_at(text: &str, utf16: usize) -> usize {
@@ -77,6 +78,7 @@ impl Input {
             layout: vec![],
             multi: false,
             masked: false,
+            stored_secret: false,
         })
     }
 
@@ -397,7 +399,13 @@ impl Render for Input {
                         let mut layout = vec![];
                         let mut offset = 0;
                         let cursor = field.visual(field.cursor);
-                        let text = if field.masked {
+                        let text = if field.masked
+                            && field.stored_secret
+                            && field.text.is_empty()
+                            && !focused
+                        {
+                            DOT.repeat(12)
+                        } else if field.masked {
                             DOT.repeat(field.text.graphemes(true).count())
                         } else {
                             field.text.clone()

@@ -37,6 +37,7 @@ pub struct Preferences {
     pub shell: Option<PathBuf>,
     pub material: Material,
     pub opacity: u8,
+    #[serde(skip)]
     pub recent: Vec<PathBuf>,
 }
 impl Default for Preferences {
@@ -67,10 +68,14 @@ impl Preferences {
             .filter(|p| p.is_absolute())
             .or_else(|| std::env::var_os("HOME").map(|p| PathBuf::from(p).join(".local/state")))
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "No state directory"))?;
-        Ok(home.join("subbake/studio.json"))
+        Ok(home.join("subbake/recent.json"))
     }
     pub fn load() -> Self {
-        let mut p: Self = Self::path()
+        let mut p = subbake_app::configuration::desktop_settings::<Self>()
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        p.recent = Self::path()
             .ok()
             .and_then(|path| fs::read(path).ok())
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
@@ -88,11 +93,15 @@ impl Preferences {
         }
     }
     pub fn save(&self) -> io::Result<()> {
+        subbake_app::configuration::save_desktop(self)
+            .map_err(|_| io::Error::other("Cannot save desktop preferences"))
+    }
+    pub fn save_recent(&self) -> io::Result<()> {
         let path = Self::path()?;
         let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
         fs::create_dir_all(parent)?;
         let mut file = tempfile::NamedTempFile::new_in(parent)?;
-        serde_json::to_writer(file.as_file_mut(), self)?;
+        serde_json::to_writer(file.as_file_mut(), &self.recent)?;
         file.persist(path)?;
         Ok(())
     }
@@ -110,8 +119,8 @@ fn recent_is_bounded_and_unique() {
 }
 
 #[test]
-fn legacy_window_corners_leave_controls_rounded() -> serde_json::Result<()> {
-    let p: Preferences = serde_json::from_str(r#"{"corners":"Square","controls":"Square"}"#)?;
+fn window_corners_leave_controls_rounded() -> serde_json::Result<()> {
+    let p: Preferences = serde_json::from_str(r#"{"corners":"Square"}"#)?;
     assert_eq!(p.corners, Corners::Square);
     assert_eq!(crate::theme::Theme::from_preferences(&p).radius, 6.);
 

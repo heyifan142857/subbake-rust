@@ -38,7 +38,19 @@ impl Workspace {
         let open = self.menu == Some(id);
         let is_lang = matches!(id, "source" | "target");
         let display = move |value: &str| {
-            if is_lang {
+            if matches!(
+                id,
+                "Translation model" | "Review model" | "Agent model" | "Translator" | "Reviewer"
+            ) && let Some(model) = self
+                .session
+                .config
+                .as_ref()
+                .and_then(|c| c.file.backends.get(value))
+                .and_then(|b| b.model.as_deref())
+                && model != value
+            {
+                format!("{value}  ·  {model}")
+            } else if is_lang {
                 language_name(value).to_owned()
             } else {
                 value.to_owned()

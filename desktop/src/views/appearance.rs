@@ -348,9 +348,12 @@ impl Workspace {
                         button(t, "clear-recent", "Clear history", !p.recent.is_empty())
                             .h(px(28.))
                             .text_xs()
-                            .on_click(cx.listener(|v, _, w, cx| {
+                            .on_click(cx.listener(|v, _, _, cx| {
                                 v.prefs.recent.clear();
-                                v.save_appearance(w, cx)
+                                if v.prefs.save_recent().is_err() {
+                                    v.session.error = Some("Cannot clear recent items".into());
+                                }
+                                cx.notify()
                             })),
                     ),
                 ),

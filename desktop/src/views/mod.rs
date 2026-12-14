@@ -267,7 +267,7 @@ impl Workspace {
             _ => None,
         } {
             self.prefs.remember(path);
-            if self.prefs.save().is_err() {
+            if self.prefs.save_recent().is_err() {
                 self.session.error = Some("Cannot save recent items".into());
             }
         }
@@ -322,7 +322,19 @@ impl Workspace {
                     }
                 }
             }
-            Outcome::Connected(text) => session.message = Some(text),
+            Outcome::Revealed(key) => {
+                if let Some(e) = &mut self.editor {
+                    e.reveal(key, cx);
+                }
+            }
+            Outcome::Connected(text, models) => {
+                if let Some(e) = &mut self.editor
+                    && let Some(models) = models
+                {
+                    e.set_models(models);
+                }
+                session.message = Some(text);
+            }
             Outcome::Confirm(request) => session.pending = Some(request),
             Outcome::Translated(result) => {
                 let outcome = &result.outcome;

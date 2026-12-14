@@ -6,9 +6,8 @@ use std::sync::Arc;
 use subbake_app::models::{ModelAction, ModelInstallState};
 use subbake_app::{
     AppError, AppResult, CancellationToken, ProgressEvent, ProgressSink, QualityGate, TaskContext,
-    configuration::{self, ResolvedSettings, SettingsEdit},
+    configuration::{self, BackendConfig, SettingsEdit},
     inspection::{inspect_subtitle, is_supported_subtitle_path},
-    management::{ProviderCheckRequest, check_provider},
     translation::{TranslationRequest, TranslationResult, translate},
 };
 
@@ -32,7 +31,8 @@ pub enum Command {
     Open(PathBuf),
     Translate(Box<TranslationRequest>),
     Save(PathBuf, Box<SettingsEdit>),
-    Test(Box<ResolvedSettings>),
+    Test(Box<BackendConfig>, configuration::ProbeKind),
+    Reveal(Box<BackendConfig>),
 }
 
 pub enum Outcome {
@@ -45,7 +45,8 @@ pub enum Outcome {
     Opened(Box<Document>),
     Confirm(Box<TranslationRequest>),
     Translated(Box<TranslationResult>),
-    Connected(String),
+    Connected(String, Option<Vec<String>>),
+    Revealed(String),
 }
 
 impl Command {
@@ -66,7 +67,8 @@ impl Command {
             Self::Open(_) => "Checking subtitles",
             Self::Translate(_) => "Translating",
             Self::Save(..) => "Saving settings",
-            Self::Test(_) => "Testing connection",
+            Self::Reveal(_) => "Unlocking keyring",
+            Self::Test(..) => "Testing connection",
         }
     }
 
@@ -163,17 +165,22 @@ impl Command {
                     cx,
                 )?)))
             }
-            Self::Test(settings) => {
-                let outcome = check_provider(
-                    ProviderCheckRequest {
-                        config: settings.backend_config(),
-                    },
-                    cx,
-                )?;
-                Ok(Outcome::Connected(format!(
-                    "Connected · {} / {}",
-                    outcome.provider, outcome.model
-                )))
+            Self::Reveal(config) => Ok(Outcome::Revealed(config.require_key()?)),
+            Self::Test(config, kind) => {
+                let start = std::time::Instant::now();
+                let models = configuration::probe(*config, kind, cx)?;
+                let status = match &models {
+                    Some(m) if m.len() == 1 => {
+                        format!("Connected · {} ms · 1 model", start.elapsed().as_millis())
+                    }
+                    Some(m) => format!(
+                        "Connected · {} ms · {} models",
+                        start.elapsed().as_millis(),
+                        m.len()
+                    ),
+                    None => format!("Model responded · {} ms", start.elapsed().as_millis()),
+                };
+                Ok(Outcome::Connected(status, models))
             }
         }
     }
@@ -245,12 +252,18 @@ impl ProgressSink for Progress {
 pub fn message(error: &AppError) -> String {
     // Raw TOML diagnostics and remote response bodies can contain credentials.
     match error {
-        AppError::ConfigurationFile { path, .. } => {
-            format!("Invalid configuration. Check {}", path.display())
+        AppError::ConfigurationFile { .. } => {
+            "Invalid configuration. Check your TOML settings.".into()
         }
         AppError::Authentication { .. } => {
-            "Authentication failed. Check the API key environment variable.".into()
+            "Authentication failed. Check your API key and access permissions.".into()
         }
+        AppError::ServiceRejected {
+            status: Some(402), ..
+        } => "Insufficient balance. Check billing.".into(),
+        AppError::ServiceRejected {
+            status: Some(404), ..
+        } => "Model or endpoint not found. Check the host and model ID.".into(),
         AppError::ServiceRejected { status, .. } => {
             format!("Request rejected · HTTP {}", status.unwrap_or_default())
         }
@@ -282,7 +295,7 @@ mod tests {
             output_language_tag: None,
             overwrite: false,
             runtime_reuse: RuntimeReusePolicy::Configured,
-            settings: ResolvedSettings::default(),
+            settings: configuration::ResolvedSettings::default(),
         };
         let task = TaskContext::default();
         let Ok(Outcome::Confirm(mut pending)) =

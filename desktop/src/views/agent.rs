@@ -561,7 +561,7 @@ impl Workspace {
                     .resolve(chat.profile.as_deref(), Default::default())
                     .ok()
             })
-            .is_none_or(|s| s.0.backend.id == "mock");
+            .is_none_or(|s| s.0.decision_config().id == "mock");
         if chat.mentions {
             let mut refs = vec!["Issues".to_owned()];
             if let Some(w) = &self.series {

@@ -85,6 +85,10 @@ sbake qa episode.srt
 
 旧版 v3 配置可用 `sbake config migrate --config PATH` 升级。迁移会先备份原文件，不会自动下载模型。
 
+桌面端与 CLI 共用用户配置。外观和终端偏好保存在用户设置的 `[desktop]` 区段，CLI 忽略该区段。仅有桌面偏好的用户配置不会遮蔽项目配置。最近打开记录与工作区进度独立保存。桌面端不再读取或迁移旧的 `studio.json`。
+
+在 **Settings → Providers** 选择服务商，粘贴密钥，点击 **Test & fetch models** 获取模型列表。**Test generation** 会发送一次可能计费的生成请求。保存后，密钥由 Linux Secret Service 保管，TOML 只记录引用。CLI 需要在同一密钥环会话中运行并能使用 `secret-tool`。无桌面会话时可以在 **Advanced** 中改用环境变量。翻译、审校和 Agent 可以分别指定模型。
+
 SubBake 默认读取 `~/.config/subbake/config.toml`，也会识别当前目录中的 `subbake.toml` 或 `.subbake.toml`。下面是一份最小配置示例：
 
 ```toml

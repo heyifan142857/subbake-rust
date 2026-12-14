@@ -227,7 +227,19 @@ and `auth_prefix`.
 
 ### Secrets
 
-Prefer `api_key_env` over inline `api_key` values:
+The CLI and Studio share provider definitions. Studio stores new API keys
+in the system keyring and writes a `secret-service:` reference in `api_key`.
+The CLI needs `secret-tool` and access to the same unlocked Secret Service
+session to use that reference. It is bound to the provider, protocol, host
+and endpoint. Changing these requires entering the key again. The CLI
+ignores the user interface settings in `[desktop]`.
+
+Set `backend` under `[defaults.agent]` or `[profiles.NAME.agent]` to a saved
+backend name for independent Agent decisions. Omit it to follow the translator.
+Set `disable_thinking = true` in that section to disable DeepSeek thinking on
+Chat or Messages decision requests.
+
+For headless use, prefer `api_key_env` over inline `api_key` values:
 
 ```bash
 export SUBBAKE_PRIMARY_API_KEY="replace-with-a-secret"

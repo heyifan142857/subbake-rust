@@ -2,8 +2,8 @@ use super::*;
 use crate::components::input::Input;
 use crate::state::MODES;
 use subbake_app::configuration::{
-    ApiFormat, BackendEdit, ConfigFile, Preferences, ProfileEdit, ResolvedSettings, SettingsEdit,
-    SettingsOverrides, TranslationMode,
+    ConfigFile, Preferences, ProfileEdit, ResolvedSettings, SettingsEdit, SettingsOverrides,
+    TranslationMode,
 };
 
 #[derive(Clone, Copy, PartialEq)]
@@ -11,16 +11,16 @@ enum Page {
     Backends,
     Profiles,
     Preferences,
-    Test,
+    Agent,
 }
 
 const TABS: [(Page, &str); 4] = [
-    (Page::Backends, "Backends"),
-    (Page::Profiles, "Profile"),
-    (Page::Preferences, "Preferences"),
-    (Page::Test, "Connection test"),
+    (Page::Backends, "Providers"),
+    (Page::Preferences, "Translation"),
+    (Page::Agent, "Agent"),
+    (Page::Profiles, "Profiles"),
 ];
-const KEY_VARIABLE: &str = "API key variable";
+mod providers;
 const NEW: &str = "+ Add new";
 const DEFAULTS: &str = "Global defaults";
 const INHERIT: &str = "Inherit";
@@ -38,7 +38,7 @@ pub(super) struct Editor {
     page: Page,
     selected: String,
     entries: Vec<String>,
-    reveal_inline: bool,
+    provider: Option<providers::ProviderForm>,
     fields: Vec<(&'static str, Control)>,
 }
 
@@ -57,7 +57,7 @@ impl Editor {
             page: Page::Backends,
             selected: String::new(),
             entries: Vec::new(),
-            reveal_inline: false,
+            provider: None,
             fields: Vec::new(),
         };
         view.refresh(session, cx);
@@ -79,7 +79,7 @@ impl Editor {
     }
 
     pub fn refresh(&mut self, session: &Session, cx: &mut App) {
-        self.reveal_inline = false;
+        self.provider = None;
         self.fields.clear();
         let Some(config) = &session.config else {
             return;
@@ -104,7 +104,7 @@ impl Editor {
         }
         self.entries = names;
         let selected = self.selected.clone();
-        if matches!(self.page, Page::Backends | Page::Profiles) {
+        if self.page == Page::Profiles {
             if selected == NEW {
                 self.input("Name", "", cx);
             } else {
@@ -113,37 +113,7 @@ impl Editor {
         }
         match self.page {
             Page::Backends => {
-                let b = file.backends.get(&selected).cloned().unwrap_or_default();
-                self.input("Backend ID", b.id.unwrap_or_default(), cx);
-                self.input("Model", b.model.as_deref().unwrap_or_default(), cx);
-                let protocols = vec![
-                    "openai_chat",
-                    "openai_responses",
-                    "anthropic_messages",
-                    "gemini_generate_content",
-                    "mock",
-                ];
-                let current = b
-                    .api_format
-                    .map(|f| f.as_str())
-                    .unwrap_or(if b.model.is_none() {
-                        "openai_chat"
-                    } else {
-                        "mock"
-                    });
-                self.select(
-                    "API format",
-                    current,
-                    protocols.into_iter().map(String::from).collect(),
-                );
-                self.input("Base URL", b.base_url.unwrap_or_default(), cx);
-                self.input("Endpoint URL", b.endpoint_url.unwrap_or_default(), cx);
-                let variable = Input::new(b.api_key_env.unwrap_or_default(), cx);
-                variable.update(cx, |v, _| v.set_masked(true));
-                self.fields.push((KEY_VARIABLE, Control::Input(variable)));
-                if b.api_key.is_some() {
-                    self.fixed("API key", "Read-only · Overrides the variable above");
-                }
+                self.provider = Some(providers::ProviderForm::new(file, &selected, 0, cx));
             }
             Page::Profiles => {
                 let profile = file.profiles.get(&selected).cloned().unwrap_or_default();
@@ -171,20 +141,39 @@ impl Editor {
                     vec!["Yes".into(), "No".into()],
                 );
             }
-            Page::Preferences | Page::Test => match self.resolve(file) {
-                Ok(settings) if self.page == Page::Test => {
-                    self.fixed("Translator", &settings.backend.id);
-                    self.fixed("Model", &settings.backend.model);
-                    self.fixed(
-                        "API format",
-                        settings
-                            .backend
-                            .api_format
-                            .map(|f| f.as_str())
-                            .unwrap_or("mock"),
-                    );
-                }
+            Page::Agent => {
+                self.select(
+                    "Thinking",
+                    if file.defaults.agent.disable_thinking == Some(true) {
+                        "Off"
+                    } else {
+                        "Auto"
+                    },
+                    vec!["Auto".into(), "Off".into()],
+                );
+                let mut names = sorted(file.backends.keys());
+                names.insert(0, INHERIT.into());
+                self.select(
+                    "Agent model",
+                    file.defaults.agent.backend.as_deref().unwrap_or(INHERIT),
+                    names,
+                );
+            }
+            Page::Preferences => match self.resolve(file) {
                 Ok(settings) => {
+                    let mut choices = sorted(file.backends.keys());
+                    choices.insert(0, INHERIT.into());
+                    let options = file.profiles.get(&selected).unwrap_or(&file.defaults);
+                    self.select(
+                        "Translation model",
+                        options.translator.as_deref().unwrap_or(INHERIT),
+                        choices.clone(),
+                    );
+                    self.select(
+                        "Review model",
+                        options.reviewer.as_deref().unwrap_or(INHERIT),
+                        choices,
+                    );
                     let opts = settings.translation;
                     self.input("Source language", opts.source_language, cx);
                     self.input("Target language", opts.target_language, cx);
@@ -209,7 +198,11 @@ impl Editor {
 
     pub fn saved(&mut self, session: &Session, cx: &mut App) {
         if self.selected == NEW {
-            self.selected = self.value("Name", cx);
+            self.selected = self
+                .provider
+                .as_ref()
+                .map(|f| f.name.read(cx).text.trim().to_owned())
+                .unwrap_or_else(|| self.value("Name", cx));
         }
         self.refresh(session, cx);
     }
@@ -248,38 +241,30 @@ impl Editor {
             return Err("Enter a unique name".into());
         }
         Ok(match self.page {
-            Page::Backends => SettingsEdit::Backend(BackendEdit {
-                name,
-                id: get("Backend ID"),
-                model: get("Model"),
-                api_format: if get("API format") == "mock" {
-                    None
-                } else {
-                    Some(ApiFormat::parse(&get("API format")).map_err(|e| e.to_string())?)
-                },
-                base_url: optional("Base URL"),
-                endpoint_url: optional("Endpoint URL"),
-                api_key_env: optional(KEY_VARIABLE),
-            }),
+            Page::Backends => return Err("Choose a provider".into()),
             Page::Profiles => SettingsEdit::Profile(ProfileEdit {
                 name,
                 translator: optional("Translator"),
                 reviewer: optional("Reviewer"),
                 make_default: get("Set as default") == "Yes",
             }),
-            Page::Preferences => SettingsEdit::Preferences(Preferences {
-                profile: (self.selected != DEFAULTS).then(|| self.selected.clone()),
-                source: get("Source language"),
-                target: get("Target language"),
-                mode: TranslationMode::parse(&get("Translation mode"))
-                    .map_err(|e| e.to_string())?,
-                concurrency: get("Concurrency")
-                    .parse()
-                    .map_err(|_| "Concurrency must be a positive integer")?,
-                cache: get("Use cache") == "On",
-                resume: get("Resume") == "On",
-            }),
-            Page::Test => return Err("Connection tests do not save settings".into()),
+            Page::Preferences => SettingsEdit::Translation(
+                Preferences {
+                    profile: (self.selected != DEFAULTS).then(|| self.selected.clone()),
+                    source: get("Source language"),
+                    target: get("Target language"),
+                    mode: TranslationMode::parse(&get("Translation mode"))
+                        .map_err(|e| e.to_string())?,
+                    concurrency: get("Concurrency")
+                        .parse()
+                        .map_err(|_| "Concurrency must be a positive integer")?,
+                    cache: get("Use cache") == "On",
+                    resume: get("Resume") == "On",
+                },
+                optional("Translation model"),
+                optional("Review model"),
+            ),
+            Page::Agent => SettingsEdit::Agent(optional("Agent model"), get("Thinking") == "Off"),
         })
     }
 }
@@ -292,15 +277,9 @@ impl Workspace {
         let (Some(editor), Some(config)) = (&self.editor, &self.session.config) else {
             return;
         };
-        let command = if editor.page == Page::Test {
-            editor
-                .resolve(&config.file)
-                .map(|s| Command::Test(Box::new(s)))
-        } else {
-            editor
-                .change(cx)
-                .map(|change| Command::Save(config.path.clone(), Box::new(change)))
-        };
+        let command = editor
+            .change(cx)
+            .map(|change| Command::Save(config.path.clone(), Box::new(change)));
         match command {
             Ok(command) => self.run(command, cx),
             Err(error) => {
@@ -365,7 +344,7 @@ impl Workspace {
                         }
                     })),
             )
-            .child(section("TRANSLATION"))
+            .child(section("AI"))
             .children(TABS.map(|(page, label)| {
                 entry(
                     label,
@@ -373,7 +352,7 @@ impl Workspace {
                     match page {
                         Page::Backends => "server",
                         Page::Profiles => "user",
-                        Page::Test => "check",
+                        Page::Agent => "star",
                         Page::Preferences => "cc",
                     },
                     idle,
@@ -503,7 +482,7 @@ impl Workspace {
         if self.local.page {
             return panel.child(nav).child(self.local_models(cx));
         }
-        let Some(config) = &self.session.config else {
+        if self.session.config.is_none() {
             return panel.child(nav).p_6().child(
                 button(t, "reload", "Reload settings", idle).on_click(cx.listener(
                     |v, _, _, cx| {
@@ -513,14 +492,20 @@ impl Workspace {
                 )),
             );
         };
-        let testing = editor.page == Page::Test;
+        if let Some(provider) = &editor.provider {
+            return panel
+                .child(nav)
+                .child(self.provider_panel(editor, provider, cx));
+        }
         let hint = match editor.page {
-            Page::Backends => {
-                "Enter the environment variable name only. Restart after changing its value."
+            Page::Backends => "",
+            Page::Profiles => "Save a combination of models for a workspace or the CLI.",
+            Page::Preferences => {
+                "Choose a saved model for each role. Profiles can override global defaults."
             }
-            Page::Profiles => "Choose a saved backend. Inherit removes the override.",
-            Page::Preferences => "Use a language name or code, such as Auto, zh-Hans, en or ja.",
-            Page::Test => "Test the saved translator. A small request may incur charges.",
+            Page::Agent => {
+                "Choose the assistant’s model. Inherit uses the translation model. Thinking controls DeepSeek Chat and Messages."
+            }
         };
         let mut form = column()
             .id("form")
@@ -530,91 +515,31 @@ impl Workspace {
             .gap_4()
             .p_6()
             .child(
-                div()
-                    .text_color(t.muted)
-                    .child(config.path.display().to_string()),
+                div().text_lg().font_weight(FontWeight::SEMIBOLD).child(
+                    TABS.iter()
+                        .find(|(p, _)| *p == editor.page)
+                        .map_or("", |(_, l)| *l),
+                ),
             )
-            .child(self.choice(
-                cx,
-                "entry",
-                &editor.selected,
-                editor.entries.clone(),
-                |v, selected, cx| {
-                    v.session.reset_status();
-                    if let Some(editor) = &mut v.editor {
-                        editor.selected = selected;
-                        editor.refresh(&v.session, cx);
-                    }
-                },
-            ))
-            .child(div().text_color(t.muted).child(hint));
-        let eye = |id, visible: bool, name: &'static str| {
-            let action = if visible { "Hide" } else { "Show" };
-            tool(t, id)
-                .child(icon(
-                    if visible { "eye-off" } else { "eye" },
-                    if visible { t.accent } else { t.muted },
+            .child(div().text_color(t.muted).child(hint))
+            .when(editor.page != Page::Agent, |d| {
+                d.child(self.choice(
+                    cx,
+                    "entry",
+                    &editor.selected,
+                    editor.entries.clone(),
+                    |v, selected, cx| {
+                        v.session.reset_status();
+                        if let Some(editor) = &mut v.editor {
+                            editor.selected = selected;
+                            editor.refresh(&v.session, cx);
+                        }
+                    },
                 ))
-                .tooltip(move |_, cx| cx.new(|_| dock::Hint(t, format!("{action} {name}"))).into())
-        };
+            });
         for (label, field) in &editor.fields {
             let label = *label;
             let control = match field {
-                Control::Input(input) if label == KEY_VARIABLE => {
-                    let field = input.clone();
-                    row()
-                        .gap_1()
-                        .child(div().flex_1().min_w_0().child(input.clone()))
-                        .child(
-                            eye("show-variable", !input.read(cx).masked(), label).on_click(
-                                cx.listener(move |_, _, window, cx| {
-                                    field.update(cx, |v, cx| {
-                                        v.set_masked(!v.masked());
-                                        v.focus(window, cx);
-                                        cx.notify();
-                                    });
-                                    cx.notify();
-                                }),
-                            ),
-                        )
-                }
-                Control::Fixed(hint) if label == "API key" => {
-                    let value = if editor.reveal_inline {
-                        config
-                            .file
-                            .backends
-                            .get(&editor.selected)
-                            .and_then(|b| b.api_key.clone())
-                            .unwrap_or_default()
-                    } else {
-                        "••••••••••••".into()
-                    };
-                    column()
-                        .gap_1()
-                        .child(
-                            row()
-                                .gap_1()
-                                .child(
-                                    div()
-                                        .id("inline-key")
-                                        .flex_1()
-                                        .min_w_0()
-                                        .overflow_x_scroll()
-                                        .whitespace_nowrap()
-                                        .p_2()
-                                        .child(value),
-                                )
-                                .child(eye("show-inline", editor.reveal_inline, label).on_click(
-                                    cx.listener(|v, _, _, cx| {
-                                        if let Some(e) = &mut v.editor {
-                                            e.reveal_inline = !e.reveal_inline;
-                                            cx.notify();
-                                        }
-                                    }),
-                                )),
-                        )
-                        .child(div().text_xs().text_color(t.muted).child(hint.clone()))
-                }
                 Control::Input(input) => div().child(input.clone()),
                 Control::Fixed(text) => div().py_2().child(text.clone()),
                 Control::Select(current, values) => {
@@ -650,17 +575,8 @@ impl Workspace {
                         .border_t_1()
                         .border_color(t.line)
                         .child(
-                            primary(
-                                t,
-                                "submit",
-                                if testing {
-                                    "Test connection"
-                                } else {
-                                    "Save settings"
-                                },
-                                idle,
-                            )
-                            .on_click(cx.listener(|v, _, _, cx| v.submit_settings(cx))),
+                            primary(t, "submit", "Save settings", idle)
+                                .on_click(cx.listener(|v, _, _, cx| v.submit_settings(cx))),
                         ),
                 ),
         )
