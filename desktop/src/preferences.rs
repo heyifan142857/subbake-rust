@@ -33,7 +33,6 @@ impl Corners {
 pub struct Preferences {
     pub dark: bool,
     pub corners: Corners,
-    pub controls: Corners,
     pub motion: bool,
     pub material: Material,
     pub opacity: u8,
@@ -44,7 +43,6 @@ impl Default for Preferences {
         Self {
             dark: true,
             corners: Corners::Soft,
-            controls: Corners::Soft,
             motion: true,
             material: Material::Solid,
             opacity: 86,
@@ -108,17 +106,16 @@ fn recent_is_bounded_and_unique() {
     assert_eq!(p.recent[0], Path::new("/show/4"));
     assert!(!p.recent[1..].contains(&p.recent[0]));
 }
-impl gpui::Global for Corners {}
 
 #[test]
 fn legacy_window_corners_leave_controls_rounded() -> serde_json::Result<()> {
-    let mut p: Preferences = serde_json::from_str(r#"{"corners":"Square"}"#)?;
+    let p: Preferences = serde_json::from_str(r#"{"corners":"Square","controls":"Square"}"#)?;
     assert_eq!(p.corners, Corners::Square);
     assert_eq!(crate::theme::Theme::from_preferences(&p).radius, 6.);
-    p.controls = Corners::Round;
+
     assert_eq!(p.background(), Background::Opaque);
     let saved: Preferences = serde_json::from_slice(&serde_json::to_vec(&p)?)?;
-    assert_eq!(saved.controls, Corners::Round);
+
     assert_eq!(saved.corners, Corners::Square);
     Ok(())
 }

@@ -48,7 +48,7 @@ cargo install --path crates/subbake-cli --no-default-features
 
 桌面端可用 `scripts/package/studio.sh` 构建 DEB 和 RPM 安装包，详见[打包说明](docs/desktop.md#native-packages)。
 
-桌面端支持单文件预览、离线质检、模型配置、剧集队列和 Agent 审批。用 Ctrl+Shift+O 打开剧集目录，Ctrl+B 切换剧集栏，Ctrl+J 打开 Agent。按[桌面端构建说明](docs/desktop.md)安装系统依赖后，在仓库根目录执行以下命令。命令行和桌面端共用根目录的 Cargo 工作区、工具链和锁文件。默认构建只包含命令行和共享库，构建桌面端时指定包名。
+桌面端支持单文件预览、离线质检、模型配置、剧集队列和 Agent 审批。用 Ctrl+Shift+O 打开剧集目录，Ctrl+B 切换剧集栏，Ctrl+J 打开 Agent。打开目录仅列出支持的文件。选择视频后，确认检查轨道，再选择提取内嵌字幕或转写音频。按[桌面端构建说明](docs/desktop.md)安装系统依赖后，在仓库根目录执行以下命令。命令行和桌面端共用根目录的 Cargo 工作区、工具链和锁文件。默认构建只包含命令行和共享库，构建桌面端时指定包名。
 
 ```bash
 cargo run --locked -p subbake-desktop -- sample.srt

@@ -12,11 +12,19 @@ use subbake_app::{
     translation::{TranslationRequest, TranslationResult, translate},
 };
 
+use subbake_app::workspace::EpisodeSource;
+#[derive(Clone)]
+pub struct MediaInput {
+    pub path: PathBuf,
+    pub episode: Option<(String, PathBuf)>,
+}
 pub enum Command {
+    Probe(MediaInput),
     Models(ModelAction, String),
     Directory(Option<PathBuf>, bool),
     Media(
-        PathBuf,
+        MediaInput,
+        EpisodeSource,
         Box<subbake_app::transcription::TranscriptionSettings>,
     ),
     Load,
@@ -29,7 +37,8 @@ pub enum Command {
 
 pub enum Outcome {
     Models(Vec<ModelInstallState>),
-    Transcribed(Box<Document>, bool),
+    Tracks(MediaInput, Vec<EpisodeSource>),
+    Imported(Box<Document>, bool, MediaInput, EpisodeSource),
     Series(Box<subbake_app::workspace::Workspace>),
     Episode(Box<subbake_app::workspace::JobResult>),
     Config(Box<Configuration>),
@@ -49,6 +58,8 @@ impl Command {
                 ModelAction::List => "Checking models",
                 ModelAction::Uninstall => "Removing model",
             },
+            Self::Probe(_) => "Checking tracks",
+            Self::Media(_, EpisodeSource::Text(..), _) => "Extracting subtitles",
             Self::Media(..) => "Transcribing",
             Self::Load => "Loading settings",
             Self::Episode(_) => "Processing episode",
@@ -68,25 +79,35 @@ impl Command {
             Self::Models(action, name) => Ok(Outcome::Models(subbake_app::models::manage(
                 action, &name, cx,
             )?)),
-            Self::Media(path, settings) => {
-                let output = path.with_extension("source.srt");
-                let result = subbake_app::transcription::transcribe(
-                    subbake_app::transcription::TranscriptionRequest {
-                        media_path: path,
-                        output_path: Some(output),
-                        overwrite: false,
-                        settings: *settings,
-                    },
-                    QualityGate::Never,
+            Self::Probe(input) => {
+                let tracks = subbake_app::workspace::media_tracks(&input.path)?;
+                cx.cancellation.check()?;
+                Ok(Outcome::Tracks(input, tracks))
+            }
+            Self::Media(input, track, settings) => {
+                let output = if let Some((_, output)) = &input.episode {
+                    let dir = output
+                        .parent()
+                        .ok_or_else(|| AppError::invalid_input("Invalid output directory"))?;
+                    if dir.is_symlink() || dir.parent().is_some_and(|p| p.is_symlink()) {
+                        return Err(AppError::invalid_input("Unsafe output directory"));
+                    }
+                    std::fs::create_dir_all(dir)?;
+                    output.clone()
+                } else {
+                    input.path.with_extension("source.srt")
+                };
+                let coarse = subbake_app::workspace::extract_track(
+                    input.path.canonicalize()?,
+                    track.clone(),
+                    &output,
+                    *settings,
                     cx,
                 )?;
-                let Outcome::Opened(doc) = Command::Open(result.output_path).execute(cx)? else {
+                let Outcome::Opened(doc) = Command::Open(output).execute(cx)? else {
                     return Err(AppError::invalid_input("Invalid transcript"));
                 };
-                Ok(Outcome::Transcribed(
-                    doc,
-                    result.report.fallback_count() > 0,
-                ))
+                Ok(Outcome::Imported(doc, coarse, input, track))
             }
             Self::Load => {
                 let path = configuration::config_path()?;

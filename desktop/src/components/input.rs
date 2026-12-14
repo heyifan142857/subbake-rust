@@ -314,11 +314,7 @@ impl Render for Input {
             .px_2()
             .py_1()
             .overflow_hidden()
-            .rounded(px(cx
-                .try_global::<crate::preferences::Corners>()
-                .copied()
-                .unwrap_or_default()
-                .radius()))
+            .rounded(px(6.))
             .border_1()
             .border_color(if focused {
                 rgba(0xd9873aff)

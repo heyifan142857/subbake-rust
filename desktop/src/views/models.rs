@@ -10,25 +10,6 @@ pub(super) struct Local {
     pub page: bool,
     remove: Option<String>,
 }
-pub(super) fn is_media(path: &std::path::Path) -> bool {
-    path.extension().and_then(|s| s.to_str()).is_some_and(|s| {
-        matches!(
-            s.to_ascii_lowercase().as_str(),
-            "mkv"
-                | "mp4"
-                | "mov"
-                | "webm"
-                | "avi"
-                | "m4v"
-                | "mp3"
-                | "wav"
-                | "ogg"
-                | "flac"
-                | "m4a"
-                | "aac"
-        )
-    })
-}
 impl Workspace {
     fn choose_models(&mut self, external: bool, cx: &mut Context<Self>) {
         if !self.idle() {

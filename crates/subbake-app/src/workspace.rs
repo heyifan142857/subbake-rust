@@ -22,19 +22,27 @@ static SEASON: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)^(?:season[ ._-]*|s|第)(\d{1,3})(?:季)?$").expect("season"));
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub enum EpisodeSource {
+    Media(PathBuf),
     Subtitle(PathBuf),
     Text(PathBuf, u32),
     Audio(PathBuf, u32),
 }
 impl EpisodeSource {
+    fn supports(&self, selection: &Self) -> bool {
+        match (self, selection) {
+            (Self::Media(path), Self::Text(p, _) | Self::Audio(p, _)) => path == p,
+            (Self::Media(_), _) => false,
+            _ => self == selection,
+        }
+    }
     pub fn path(&self) -> &Path {
         match self {
-            Self::Subtitle(p) | Self::Text(p, _) | Self::Audio(p, _) => p,
+            Self::Media(p) | Self::Subtitle(p) | Self::Text(p, _) | Self::Audio(p, _) => p,
         }
     }
     pub fn label(&self) -> String {
         match self {
-            Self::Subtitle(p) => p.display().to_string(),
+            Self::Media(p) | Self::Subtitle(p) => p.display().to_string(),
             Self::Text(p, i) => format!("{} · subtitle #{i}", p.display()),
             Self::Audio(p, i) => format!("{} · audio #{i}", p.display()),
         }
@@ -157,8 +165,8 @@ fn identify(p: &Path) -> (u32, u32, String) {
         p.with_file_name(base).display().to_string(),
     )
 }
-fn tracks(root: &Path, p: &Path, bitmap: &mut bool) -> Vec<EpisodeSource> {
-    let Ok(out) = std::process::Command::new("ffprobe")
+pub fn media_tracks(p: &Path) -> AppResult<Vec<EpisodeSource>> {
+    let out = std::process::Command::new("ffprobe")
         .args([
             "-v",
             "error",
@@ -167,13 +175,13 @@ fn tracks(root: &Path, p: &Path, bitmap: &mut bool) -> Vec<EpisodeSource> {
             "-of",
             "json",
         ])
-        .arg(root.join(p))
-        .output()
-    else {
-        return vec![];
-    };
+        .arg(p.canonicalize()?)
+        .output()?;
+    if !out.status.success() {
+        return Err(invalid("Could not inspect this media file"));
+    }
     let data: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
-    data["streams"]
+    Ok(data["streams"]
         .as_array()
         .into_iter()
         .flatten()
@@ -189,14 +197,10 @@ fn tracks(root: &Path, p: &Path, bitmap: &mut bool) -> Vec<EpisodeSource> {
                 {
                     Some(EpisodeSource::Text(p.into(), index))
                 }
-                "subtitle" => {
-                    *bitmap = true;
-                    None
-                }
                 _ => None,
             }
         })
-        .collect()
+        .collect())
 }
 fn read<T: for<'a> Deserialize<'a> + Default>(p: &Path) -> AppResult<T> {
     if !p.try_exists()? {
@@ -241,19 +245,20 @@ impl Workspace {
             cx.cancellation.check()?;
             let mut choices = vec![];
             let mut videos = 0;
-            let mut bitmap = false;
+
             for p in paths {
                 if is_supported_subtitle_path(&p) {
                     choices.push(EpisodeSource::Subtitle(p))
                 } else {
                     videos += 1;
-                    choices.extend(tracks(&root, &p, &mut bitmap));
+                    choices.push(EpisodeSource::Media(p));
                 }
             }
             choices.sort_by_key(|s| match s {
                 EpisodeSource::Subtitle(_) => 0,
                 EpisodeSource::Text(..) => 1,
                 EpisodeSource::Audio(..) => 2,
+                EpisodeSource::Media(_) => 3,
             });
             let mut ep = Episode {
                 id: id.clone(),
@@ -263,11 +268,8 @@ impl Workspace {
                 ..Default::default()
             };
             if let Some(saved) = old.remove(&id)
-                && saved.choices == ep.choices
-                && saved
-                    .source
-                    .as_ref()
-                    .is_some_and(|s| ep.choices.contains(s))
+                && let Some(selected) = saved.source.as_ref()
+                && ep.choices.iter().any(|c| c.supports(selected))
             {
                 ep.revision = saved.revision;
                 ep.approximate = saved.approximate;
@@ -290,6 +292,14 @@ impl Workspace {
                         *path = None;
                     }
                 }
+                if matches!(
+                    ep.source,
+                    Some(EpisodeSource::Audio(..) | EpisodeSource::Text(..))
+                ) && ep.original.is_none()
+                    && ep.output.is_none()
+                {
+                    ep.source = None;
+                }
                 if ep.state == JobState::Running
                     || ep.output.is_none() && ep.state == JobState::Completed
                 {
@@ -297,7 +307,7 @@ impl Workspace {
                 }
             } else if videos <= 1
                 && let Some(first) = ep.choices.first()
-                && !(bitmap && matches!(first, EpisodeSource::Audio(..)))
+                && matches!(first, EpisodeSource::Subtitle(_))
                 && ep.choices.get(1).is_none_or(|next| {
                     std::mem::discriminant(first) != std::mem::discriminant(next)
                 })
@@ -360,6 +370,20 @@ impl SpeechOptions {
         s.approximate = self.approximate;
     }
 }
+impl Episode {
+    fn output_stem(&self) -> String {
+        let mut name = self.id.replace('/', " - ");
+        if self.revision > 0 {
+            name.push_str(&format!(".r{}", self.revision))
+        }
+        name
+    }
+    pub fn transcript_path(&self, root: &Path) -> PathBuf {
+        root.join(OUTPUT)
+            .join(format!("Season {:02}", self.season))
+            .join(format!("{}.source.srt", self.output_stem()))
+    }
+}
 pub struct JobResult {
     pub original: PathBuf,
     pub translation: TranslationResult,
@@ -371,14 +395,94 @@ pub struct JobRequest {
     pub episode: Episode,
     pub settings: ResolvedSettings,
 }
+pub fn extract_track(
+    input: PathBuf,
+    track: EpisodeSource,
+    final_path: &Path,
+    settings: crate::transcription::TranscriptionSettings,
+    cx: &TaskContext,
+) -> AppResult<bool> {
+    cx.cancellation.check()?;
+    let mut approximate = false;
+    let dir = final_path
+        .parent()
+        .ok_or_else(|| invalid("Missing output folder"))?;
+    let dir = if dir.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        dir
+    };
+    let temp = tempfile::tempdir_in(dir)?;
+    let dest = temp.path().join("source.srt");
+    let (idx, audio) = match &track {
+        EpisodeSource::Text(_, i) => (i, false),
+        EpisodeSource::Audio(_, i) => (i, true),
+        _ => return Err(invalid("Choose a media track")),
+    };
+    let extracted = if audio {
+        temp.path().join("track.wav")
+    } else {
+        dest.clone()
+    };
+    let mut cmd = std::process::Command::new("ffmpeg");
+    cmd.args(["-nostdin", "-v", "error", "-i"])
+        .arg(input)
+        .arg("-map")
+        .arg(format!("0:{idx}"));
+    if audio {
+        cmd.args(["-ar", "16000", "-ac", "1"]);
+    }
+    let mut child = cmd.arg(&extracted).spawn()?;
+    loop {
+        if cx.cancellation.is_cancelled() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(AppError::Cancelled);
+        }
+        if let Some(status) = child.try_wait()? {
+            if !status.success() {
+                return Err(invalid("Track extraction failed"));
+            }
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    if audio {
+        let transcript = crate::transcription::transcribe(
+            crate::transcription::TranscriptionRequest {
+                media_path: extracted,
+                output_path: Some(dest.clone()),
+                overwrite: false,
+                settings,
+            },
+            QualityGate::Never,
+            cx,
+        )?;
+        approximate = transcript.report.fallback_count() > 0;
+    }
+    cx.cancellation.check()?;
+    if final_path.is_symlink() {
+        return Err(invalid("Unsafe transcript path"));
+    }
+    if final_path.exists() {
+        if fs::read(&dest)? != fs::read(final_path)? {
+            return Err(invalid("Conflicting source output"));
+        }
+    } else {
+        fs::hard_link(dest, final_path)?
+    }
+
+    Ok(approximate)
+}
 impl JobRequest {
     pub fn run(mut self, cx: &TaskContext) -> AppResult<JobResult> {
         let mut approximate = false;
+        let name = self.episode.output_stem();
         let source = self
             .episode
             .source
             .ok_or_else(|| invalid("Select a source first"))?;
-        if !self.episode.choices.contains(&source) {
+        if !self.episode.choices.iter().any(|c| c.supports(&source)) {
             return Err(invalid("Unknown episode source"));
         }
         let input = self.root.join(source.path());
@@ -393,10 +497,6 @@ impl JobRequest {
             return Err(invalid("Unsafe output directory"));
         }
         fs::create_dir_all(&dir)?;
-        let mut name = self.episode.id.replace('/', " - ");
-        if self.episode.revision > 0 {
-            name.push_str(&format!(".r{}", self.episode.revision));
-        }
         let runtime = self
             .root
             .join(".subbake")
@@ -415,42 +515,17 @@ impl JobRequest {
         let original = match source {
             EpisodeSource::Subtitle(_) => input,
             track => {
-                let temp = tempfile::tempdir_in(&dir)?;
-                let dest = temp.path().join("source.srt");
-                let (idx, audio) = match track {
-                    EpisodeSource::Text(_, i) => (i, false),
-                    EpisodeSource::Audio(_, i) => (i, true),
-                    _ => unreachable!(),
-                };
-                let extracted = if audio {
-                    temp.path().join("track.wav")
+                let final_path = dir.join(format!("{name}.source.srt"));
+                if self
+                    .episode
+                    .original
+                    .as_ref()
+                    .is_some_and(|rel| self.root.join(rel) == final_path)
+                    && final_path.is_file()
+                    && !final_path.is_symlink()
+                {
+                    approximate = self.episode.approximate;
                 } else {
-                    dest.clone()
-                };
-                let mut cmd = std::process::Command::new("ffmpeg");
-                cmd.args(["-nostdin", "-v", "error", "-i"])
-                    .arg(input)
-                    .arg("-map")
-                    .arg(format!("0:{idx}"));
-                if audio {
-                    cmd.args(["-ar", "16000", "-ac", "1"]);
-                }
-                let mut child = cmd.arg(&extracted).spawn()?;
-                loop {
-                    if cx.cancellation.is_cancelled() {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        return Err(AppError::Cancelled);
-                    }
-                    if let Some(status) = child.try_wait()? {
-                        if !status.success() {
-                            return Err(invalid("Track extraction failed"));
-                        }
-                        break;
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(50));
-                }
-                if audio {
                     let mut settings = crate::transcription::TranscriptionSettings::default();
                     crate::transcription::apply_asr_configuration(&mut settings, &self.settings);
                     self.speech.apply(&mut settings);
@@ -458,28 +533,7 @@ impl JobRequest {
                         settings.resume = false;
                         settings.use_cache = false;
                     }
-                    let transcript = crate::transcription::transcribe(
-                        crate::transcription::TranscriptionRequest {
-                            media_path: extracted,
-                            output_path: Some(dest.clone()),
-                            overwrite: false,
-                            settings,
-                        },
-                        QualityGate::Never,
-                        cx,
-                    )?;
-                    approximate = transcript.report.fallback_count() > 0;
-                }
-                let final_path = dir.join(format!("{name}.source.srt"));
-                if final_path.is_symlink() {
-                    return Err(invalid("Unsafe transcript path"));
-                }
-                if final_path.exists() {
-                    if fs::read(&dest)? != fs::read(&final_path)? {
-                        return Err(invalid("Conflicting source output"));
-                    }
-                } else {
-                    fs::hard_link(dest, &final_path)?
+                    approximate = extract_track(input, track, &final_path, settings, cx)?;
                 }
                 final_path
             }
@@ -525,6 +579,44 @@ impl JobRequest {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn folder_does_not_select_media_for_extraction() -> AppResult<()> {
+        let tmp = tempfile::tempdir()?;
+        fs::write(tmp.path().join("E1.mkv"), b"not media")?;
+        let w = Workspace::open(tmp.path(), &TaskContext::default())?;
+        let ep = &w.snapshot.episodes[0];
+        assert!(matches!(ep.choices.as_slice(), [EpisodeSource::Media(_)]));
+        assert!(ep.source.is_none());
+        assert!(!tmp.path().join(OUTPUT).exists());
+        Ok(())
+    }
+    #[test]
+    fn restored_track_requires_a_confirmed_transcript() -> AppResult<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path();
+        let path = PathBuf::from("S01E01.mkv");
+        fs::write(root.join(&path), b"")?;
+        let cx = TaskContext::default();
+        let mut w = Workspace::open(root, &cx)?;
+        let ep = &mut w.snapshot.episodes[0];
+        let out = ep.transcript_path(root);
+        fs::create_dir_all(root.join("SubBake Output/Season 01"))?;
+        fs::write(&out, b"saved")?;
+        ep.source = Some(EpisodeSource::Text(path, 1));
+        ep.original = Some(out.strip_prefix(root).map_err(invalid)?.to_owned());
+        w.save()?;
+        drop(w);
+        let w = Workspace::open(root, &cx)?;
+        assert!(matches!(
+            w.snapshot.episodes[0].source,
+            Some(EpisodeSource::Text(_, 1))
+        ));
+        drop(w);
+        fs::remove_file(out)?;
+        let w = Workspace::open(root, &cx)?;
+        assert!(w.snapshot.episodes[0].source.is_none());
+        Ok(())
+    }
     #[test]
     fn discover_lock_move_and_recover() -> AppResult<()> {
         let tmp = tempfile::tempdir()?;

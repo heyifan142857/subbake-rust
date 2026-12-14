@@ -62,18 +62,17 @@ restore, and close. Closing uses the same cancellation and workspace save
 path as the desktop close request. When the window manager supplies its
 own decorations, Studio leaves those controls to the system.
 
-Click the top-left menu or press F10. Hover over File, View or Settings
-to switch menus, or use the arrow keys, Enter and Escape. File includes
-Quick open and View includes the command palette. The workspace switcher
+Click the top-left menu or press F10 for a single list of actions.
+Use Up, Down, Enter and Escape to navigate. The workspace switcher
 beside the menu shows the series root, or the parent folder for a single
 file. Use it to open a folder or return to a recent project. Opening one
 file does not scan its parent folder. Both bars span the full window,
 including the Agent panel. The sparkle toggles Agent
-(Ctrl+J). **Settings → Appearance** separates floating window corners from
-control corners. Buttons and fields default to a 6 px radius. Drag the
+(Ctrl+J). **Settings** opens Appearance. Window corners affect floating windows.
+Buttons and fields always use a 6 px radius. Drag the
 background opacity slider or use the step buttons for 1% adjustments.
-Reducing opacity in Solid switches to Transparent. Disable Panel animation
-for instant Agent toggling. Frosted asks the compositor for background blur. If unsupported,
+Reducing opacity in Solid switches to Transparent. Disable Animations
+for instant menus and Agent toggling. Frosted asks the compositor for background blur. If unsupported,
 the result depends on compositor transparency support. Maximized windows
 use square outer corners. The last eight paths and appearance settings are
 stored locally in `$XDG_STATE_HOME/subbake/studio.json` (default
@@ -102,9 +101,14 @@ stored locally in `$XDG_STATE_HOME/subbake/studio.json` (default
 
 Use **Open folder**, Ctrl+Shift+O or `sbake-gui /path/to/series`.
 Ctrl+B toggles the episode browser. Drag the inner edge to resize either panel.
-Select an episode to preview it. Select a specific source for ambiguous entries.
-An external subtitle takes precedence over an embedded text track and audio.
-Bitmap tracks require a separate OCR workflow. An audio choice runs local ASR.
+Opening a folder lists supported files by relative path without probing
+media or loading a subtitle. Use **Workspace files** in the top-left menu
+to return to the list. Select a subtitle to preview it. Selecting a media
+file prompts before inspecting tracks. Choose **Check tracks** to run
+ffprobe, then choose an embedded text track for extraction or an audio
+track for local transcription. Escape cancels the prompt. Neither step
+starts translation. Bitmap subtitles require a separate OCR workflow.
+Episodes without a selected source are skipped by the translation queue.
 
 Select **Current**, **Selected**, **Season** or **All** to start processing.
 **Pause** stops dispatch after the current episode. **Translation queue**
@@ -146,8 +150,8 @@ and select **Reload settings**.
   and `zh-Hans`.
 - **Local Models** lists Qwen snapshots and offers installation, verification,
   removal of managed snapshots, device selection and approximate timing.
-  See [runtime setup](usage.md#local-speech-models). Opening a media file
-  transcribes it to a sibling `.source.srt` before translation.
+  See [runtime setup](usage.md#local-speech-models). For standalone media, choose a track
+  to save subtitles to a sibling `.source.srt` before translation.
 - **Connection test** checks the saved translator. A live request may incur charges.
 
 ## Architecture and checks

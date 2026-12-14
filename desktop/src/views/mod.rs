@@ -2,6 +2,7 @@ mod agent;
 mod appearance;
 mod chrome;
 mod launcher;
+mod media;
 mod memory;
 mod models;
 mod preview;
@@ -26,6 +27,7 @@ use std::path::PathBuf;
 const BAR_HEIGHT: f32 = 34.;
 pub struct Workspace {
     app_menu: Option<launcher::MenuState>,
+    media: Option<media::Prompt>,
     series: Option<Box<subbake_app::workspace::Workspace>>,
     preview_id: u64,
     queue_view: bool,
@@ -66,12 +68,12 @@ impl Workspace {
         window: &mut Window,
         cx: &mut App,
     ) -> Entity<Self> {
-        cx.set_global(prefs.controls);
         let view = cx.new(|cx: &mut Context<Self>| {
             let focus = cx.focus_handle();
             focus.focus(window, cx);
             let mut view = Self {
                 app_menu: None,
+                media: None,
                 series: None,
                 preview_id: 0,
                 queue_view: false,
@@ -137,7 +139,7 @@ impl Workspace {
         false
     }
     fn idle(&self) -> bool {
-        !self.picking && self.active.is_none() && self.chat.cancel.is_none()
+        self.media.is_none() && !self.picking && self.active.is_none() && self.chat.cancel.is_none()
     }
 
     fn run(&mut self, command: Command, cx: &mut Context<Self>) {
@@ -152,17 +154,19 @@ impl Workspace {
         let episode = matches!(command, Command::Episode(_));
         let loading = matches!(command, Command::Load);
         cx.notify();
-        let command = match command {
-            Command::Open(path) if models::is_media(&path) && path.is_file() => {
-                let mut settings = subbake_app::transcription::TranscriptionSettings::default();
-                if let Some(Ok(c)) = self.session.config.as_ref().map(|c| c.settings()) {
-                    subbake_app::transcription::apply_asr_configuration(&mut settings, &c)
-                }
-                self.local.speech.apply(&mut settings);
-                Command::Media(path, Box::new(settings))
-            }
-            other => other,
-        };
+        if let Command::Open(path) = &command
+            && path.is_file()
+            && !subbake_app::inspection::is_supported_subtitle_path(path)
+        {
+            self.ask_media(
+                tasks::MediaInput {
+                    path: path.clone(),
+                    episode: None,
+                },
+                cx,
+            );
+            return;
+        }
         let (active, updates) = match Active::start(id, command) {
             Ok(pair) => pair,
             Err(error) => {
@@ -238,16 +242,14 @@ impl Workspace {
                 self.local.items = models;
                 session.message = Some("Model status updated".into());
             }
-            Outcome::Transcribed(doc, coarse) => {
-                self.finish(Outcome::Opened(doc), false, cx);
-                self.session.message = Some(
-                    if coarse {
-                        "Transcript saved · Approximate timing"
-                    } else {
-                        "Transcript saved · Aligned"
-                    }
-                    .into(),
-                );
+            Outcome::Tracks(input, tracks) => {
+                self.media = Some(media::Prompt {
+                    input,
+                    tracks: Some(tracks),
+                })
+            }
+            Outcome::Imported(doc, coarse, input, track) => {
+                self.imported(doc, coarse, input, track, cx)
             }
             Outcome::Series(series) => {
                 self.chat = agent::Chat::new(cx);
@@ -345,14 +347,7 @@ impl Workspace {
                 files: !folder,
                 directories: folder,
                 multiple: false,
-                prompt: Some(
-                    if folder {
-                        "Open folder"
-                    } else {
-                        "Open subtitles"
-                    }
-                    .into(),
-                ),
+                prompt: Some(if folder { "Open folder" } else { "Open file" }.into()),
             });
             async move {
                 picker
@@ -596,6 +591,9 @@ impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme;
         let editing = self.editor.is_some();
+        if self.media.is_some() && !self.focus.is_focused(window) {
+            self.focus.focus(window, cx);
+        }
         let drawer = window.viewport_size().width
             < px(740.
                 + self.right
@@ -698,7 +696,7 @@ impl Render for Workspace {
                         .text_xs()
                         .child(icon("collapse", t.muted))
                         .child("Back to workspace")
-                        .on_click(cx.listener(|v, _, w, cx| v.settings(false, w, cx))),
+                        .on_click(cx.listener(|v, _, w, cx| v.settings(w, cx))),
                 )
             })
             .when(client, |d| {
@@ -808,6 +806,14 @@ impl Render for Workspace {
             )
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
                 let key = &event.keystroke;
+                if view.media.is_some() {
+                    if key.key == "escape" {
+                        view.media = None;
+                        cx.notify()
+                    }
+                    cx.stop_propagation();
+                    return;
+                }
                 if key.modifiers.control && view.app_menu.take().is_some() {
                     cx.notify()
                 }
@@ -815,7 +821,7 @@ impl Render for Workspace {
                     view.menu_key(&key.key, window, cx);
                     cx.stop_propagation();
                 } else if key.key == "f10" && view.palette.is_none() {
-                    view.open_menu(0, window, cx);
+                    view.open_menu(false, window, cx);
                 } else if view.palette.is_some() {
                     view.palette_key(&key.key, window, cx);
                     if matches!(key.key.as_str(), "up" | "down" | "escape" | "enter") {
@@ -824,7 +830,7 @@ impl Render for Workspace {
                 } else if key.modifiers.control && key.key == "p" {
                     view.launch(!key.modifiers.shift && view.editor.is_none(), window, cx);
                 } else if key.modifiers.control && key.key == "," {
-                    view.settings(false, window, cx)
+                    view.settings(window, cx)
                 } else if key.key == "j" && (key.modifiers.control || key.modifiers.platform) {
                     view.toggle_agent(cx);
                 } else if key.key == "o" && (key.modifiers.control || key.modifiers.platform) {
@@ -891,9 +897,12 @@ impl Render for Workspace {
             )
             .child(self.footer(cx).rounded_bl(edge).rounded_br(edge))
             .when_some(self.app_menu, |d, state| {
-                d.child(self.menu_popup(state, cx))
+                d.child(self.menu_popup(state, window, cx))
             })
             .when(floating, chrome::borders)
+            .when_some(self.media.as_ref(), |d, p| {
+                d.child(self.media_dialog(p, cx))
+            })
             .when(self.palette.is_some(), |el| {
                 el.child(self.palette_panel(cx))
             })

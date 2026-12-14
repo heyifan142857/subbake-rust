@@ -6,9 +6,9 @@ enum Action {
     Folder,
     Agent,
     Settings,
-    Appearance,
     Quick,
     Commands,
+    Files,
     Browser,
     Queue,
     Quality,
@@ -54,14 +54,13 @@ fn start_actions() -> [Item; 4] {
 impl Workspace {
     pub(super) fn save_appearance(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.theme = Theme::from_preferences(&self.prefs);
-        cx.set_global(self.prefs.controls);
         w.set_background_appearance(self.prefs.background());
         if self.prefs.save().is_err() {
             self.session.error = Some("Could not save Studio preferences".into())
         }
         cx.notify()
     }
-    pub(super) fn settings(&mut self, appearance: bool, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn settings(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if !self.idle() {
             return;
         }
@@ -71,13 +70,7 @@ impl Workspace {
         self.options = false;
         self.local.page = false;
         self.session.reset_status();
-        if appearance && let Some(e) = &mut self.editor {
-            e.appearance = true;
-            e.about = false;
-            cx.notify();
-            return;
-        }
-        self.editor = if self.editor.is_some() && !appearance {
+        self.editor = if self.editor.is_some() {
             None
         } else {
             let mut e = Editor::new(&self.session, cx);
@@ -94,10 +87,10 @@ impl Workspace {
             Action::File => self.pick(false, cx),
             Action::Folder => self.dialog(false, true, cx),
             Action::Agent => self.toggle_agent(cx),
-            Action::Settings => self.settings(false, w, cx),
-            Action::Appearance => self.settings(true, w, cx),
+            Action::Settings => self.settings(w, cx),
             Action::Quick => self.launch(true, w, cx),
             Action::Commands => self.launch(false, w, cx),
+            Action::Files => self.show_files(cx),
             Action::Browser => self.toggle_browser(cx),
             Action::Queue => {
                 if let Some(s) = &mut self.series {
@@ -123,7 +116,7 @@ impl Workspace {
                     if let Some(old) = s.snapshot.current.replace(id.clone()) {
                         s.snapshot.scroll.insert(old, top);
                     }
-                    self.preview_episode(cx)
+                    self.select_episode(cx)
                 }
             }
         }
@@ -179,6 +172,7 @@ impl Workspace {
             result.push(Item::new("Quick open", "Ctrl P", "file", Action::Quick));
             result.push(Item::new("Toggle Agent", "Ctrl J", "star", Action::Agent));
             if self.series.is_some() {
+                result.push(Item::new("Workspace files", "", "folder", Action::Files));
                 result.push(Item::new(
                     "Toggle episodes",
                     "Ctrl B",
@@ -198,9 +192,6 @@ impl Workspace {
                     Action::Options,
                 ));
             }
-        }
-        if !quick && self.idle() {
-            result.push(Item::new("Appearance", "", "gear", Action::Appearance));
         }
         let query = query.to_lowercase();
         result.retain(|e| {
@@ -436,16 +427,14 @@ impl Workspace {
 
 #[derive(Clone, Copy)]
 pub(super) struct MenuState {
-    group: usize,
+    switcher: bool,
+    opened: std::time::Instant,
     index: usize,
 }
-const GROUPS: [&str; 3] = ["File", "View", "Settings"];
-const SWITCH: usize = GROUPS.len();
-const TAB: f32 = 72.;
 impl Workspace {
-    fn menu_items(&self, group: usize) -> Vec<Item> {
+    fn menu_items(&self, switcher: bool) -> Vec<Item> {
         let mut items = self.items(false, "");
-        if group == SWITCH {
+        if switcher {
             let mut recent = Vec::new();
             if self.idle() && self.editor.is_none() {
                 recent.push(Item::new(
@@ -472,40 +461,33 @@ impl Workspace {
             }
             return recent;
         }
-        items.retain(|i| match i.action {
-            Action::File | Action::Folder | Action::Quick => group == 0,
-            Action::Settings | Action::Appearance => group == 2,
-            _ => group == 1,
-        });
-        if group == 1 {
-            items.insert(
-                0,
-                Item::new("Command palette", "Ctrl Shift P", "opts", Action::Commands),
-            )
-        }
+        items.sort_by_key(|i| matches!(i.action, Action::Settings));
+        items.insert(
+            0,
+            Item::new("Command palette", "Ctrl Shift P", "opts", Action::Commands),
+        );
         items
     }
-    pub(super) fn open_menu(&mut self, group: usize, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_menu(&mut self, switcher: bool, w: &mut Window, cx: &mut Context<Self>) {
         self.focus.focus(w, cx);
         self.menu = None;
-        self.app_menu = Some(MenuState { group, index: 0 });
+        self.app_menu = Some(MenuState {
+            switcher,
+            opened: std::time::Instant::now(),
+            index: 0,
+        });
         cx.notify()
     }
     pub(super) fn menu_key(&mut self, key: &str, w: &mut Window, cx: &mut Context<Self>) {
         let Some(mut state) = self.app_menu else {
             return;
         };
-        let items = self.menu_items(state.group);
+        let items = self.menu_items(state.switcher);
         let n = items.len().max(1);
         match key {
             "escape" | "f10" => {
                 self.app_menu = None;
                 cx.notify();
-                return;
-            }
-            "left" | "right" if state.group != SWITCH => {
-                let delta = if key == "left" { GROUPS.len() - 1 } else { 1 };
-                self.open_menu((state.group + delta) % GROUPS.len(), w, cx);
                 return;
             }
             "down" => state.index = (state.index + 1) % n,
@@ -523,36 +505,6 @@ impl Workspace {
     }
     pub(super) fn menu_strip(&self, cx: &Context<Self>) -> Div {
         let t = self.theme;
-        let active = self.app_menu.map(|s| s.group);
-        if active.is_some_and(|g| g != SWITCH) {
-            return row()
-                .flex_none()
-                .children(GROUPS.iter().enumerate().map(|(i, label)| {
-                    tool(t, label)
-                        .w(px(TAB))
-                        .h(px(26.))
-                        .justify_center()
-                        .text_xs()
-                        .child(*label)
-                        .when(active == Some(i), |b| b.bg(t.tint).text_color(t.accent))
-                        .on_hover(cx.listener(move |v, hover: &bool, w, cx| {
-                            if *hover
-                                && v.app_menu
-                                    .is_some_and(|s| s.group != i && s.group != SWITCH)
-                            {
-                                v.open_menu(i, w, cx)
-                            }
-                        }))
-                        .on_click(cx.listener(move |v, _, w, cx| {
-                            if v.app_menu.is_some_and(|s| s.group == i) {
-                                v.app_menu = None;
-                                cx.notify()
-                            } else {
-                                v.open_menu(i, w, cx)
-                            }
-                        }))
-                }));
-        }
         let root = self
             .series
             .as_ref()
@@ -577,7 +529,12 @@ impl Workspace {
                     .justify_center()
                     .child(icon("menu", t.text))
                     .on_click(cx.listener(|v, _, w, cx| {
-                        v.open_menu(if v.editor.is_some() { 2 } else { 0 }, w, cx)
+                        if v.app_menu.is_some_and(|m| !m.switcher) {
+                            v.app_menu = None;
+                            cx.notify()
+                        } else {
+                            v.open_menu(false, w, cx)
+                        }
                     })),
             )
             .child(
@@ -594,11 +551,11 @@ impl Workspace {
                             .hover(|d| d.bg(t.raised))
                             .child(icon("down", t.muted).size(px(12.)))
                             .on_click(cx.listener(|v, _, w, cx| {
-                                if v.app_menu.is_some() {
+                                if v.app_menu.is_some_and(|m| m.switcher) {
                                     v.app_menu = None;
                                     cx.notify()
                                 } else {
-                                    v.open_menu(SWITCH, w, cx)
+                                    v.open_menu(true, w, cx)
                                 }
                             }))
                     }),
@@ -615,20 +572,30 @@ impl Workspace {
                 )
             })
     }
-    pub(super) fn menu_popup(&self, state: MenuState, cx: &Context<Self>) -> Div {
+    pub(super) fn menu_popup(
+        &self,
+        state: MenuState,
+        window: &mut Window,
+        cx: &Context<Self>,
+    ) -> Div {
         let t = self.theme;
-        let items = self.menu_items(state.group);
-        let left = if state.group == SWITCH {
-            38.
+        let items = self.menu_items(state.switcher);
+        let left = if state.switcher { 38. } else { 8. };
+        let progress = if self.prefs.motion {
+            (state.opened.elapsed().as_secs_f32() / 0.20).min(1.)
         } else {
-            8. + state.group as f32 * TAB
+            1.
         };
+        if progress < 1. {
+            window.request_animation_frame()
+        }
         let panel = column()
             .id("menu-popup")
             .absolute()
             .left(px(left))
-            .top_0()
-            .w(px(if state.group == SWITCH { 400. } else { 290. }))
+            .opacity(progress)
+            .top(px(8. * (1. - progress)))
+            .w(px(if state.switcher { 400. } else { 290. }))
             .p_1()
             .rounded_md()
             .border_1()

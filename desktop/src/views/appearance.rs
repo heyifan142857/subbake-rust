@@ -13,7 +13,7 @@ impl Reveal {
         let step = if animate {
             self.last
                 .map_or(1. / 60., |last| now.duration_since(last).as_secs_f32())
-                / 0.19
+                / 0.32
         } else {
             1.
         };
@@ -24,7 +24,7 @@ impl Reveal {
         } else {
             None
         };
-        self.value * (2. - self.value)
+        self.value * self.value * (3. - 2. * self.value)
     }
 }
 
@@ -230,8 +230,8 @@ impl Workspace {
                         v.save_appearance(w, cx)
                     }))
             }));
-        let corners = |window: bool| {
-            let selected = if window { p.corners } else { p.controls };
+        let corners = || {
+            let selected = p.corners;
             row().gap_1().children(
                 [Corners::Square, Corners::Soft, Corners::Round]
                     .into_iter()
@@ -240,7 +240,7 @@ impl Workspace {
                         let active = selected == c;
                         let color = if active { t.accent } else { t.muted };
                         row()
-                            .id((if window { "window" } else { "controls" }, i))
+                            .id(("window", i))
                             .h(px(32.))
                             .w(px(94.))
                             .justify_center()
@@ -256,18 +256,13 @@ impl Workspace {
                                     .w(px(24.))
                                     .h(px(16.))
                                     .border_color(color)
-                                    .when(window, |d| {
-                                        d.border_l_2().border_t_2().rounded_tl(px(c.radius()))
-                                    })
-                                    .when(!window, |d| d.border_1().rounded(px(c.radius()))),
+                                    .border_l_2()
+                                    .border_t_2()
+                                    .rounded_tl(px(c.radius())),
                             )
                             .child(["Square", "Soft", "Round"][i])
                             .on_click(cx.listener(move |v, _, w, cx| {
-                                if window {
-                                    v.prefs.corners = c
-                                } else {
-                                    v.prefs.controls = c
-                                }
+                                v.prefs.corners = c;
                                 v.save_appearance(w, cx)
                             }))
                     }),
@@ -308,64 +303,57 @@ impl Workspace {
                 v.prefs.motion = !v.prefs.motion;
                 v.save_appearance(w, cx)
             }));
-        let body = column()
-            .max_w(px(830.))
-            .mx_auto()
-            .p_6()
-            .gap_1()
-            .child(
-                div()
-                    .text_xl()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("Appearance"),
-            )
-            .child(heading("THEME"))
-            .child(themes)
-            .child(heading("SHAPE"))
-            .child(
-                group()
-                    .child(
-                        setting("Window corners", "Visible on floating windows.")
-                            .child(corners(true)),
-                    )
-                    .child(
-                        setting("Control corners", "Buttons and input fields.")
-                            .child(corners(false)),
-                    ),
-            )
-            .child(heading("WINDOW"))
-            .child(
-                group()
-                    .child(
-                        setting(
-                            "Material",
-                            "Frosted uses blur when supported by your compositor.",
+        let body =
+            column()
+                .max_w(px(830.))
+                .mx_auto()
+                .p_6()
+                .gap_1()
+                .child(
+                    div()
+                        .text_xl()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("Appearance"),
+                )
+                .child(heading("THEME"))
+                .child(themes)
+                .child(heading("SHAPE"))
+                .child(group().child(
+                    setting("Window corners", "Visible on floating windows.").child(corners()),
+                ))
+                .child(heading("WINDOW"))
+                .child(
+                    group()
+                        .child(
+                            setting(
+                                "Material",
+                                "Frosted uses blur when supported by your compositor.",
+                            )
+                            .child(materials),
                         )
-                        .child(materials),
-                    )
-                    .child(
-                        setting("Background opacity", "Drag to preview or step by 1%.")
-                            .child(self.slider(cx)),
-                    )
-                    .child(
-                        setting("Panel animation", "Slide the Agent panel in and out.")
-                            .child(motion),
+                        .child(
+                            setting("Background opacity", "Drag to preview or step by 1%.")
+                                .child(self.slider(cx)),
+                        )
+                        .child(
+                            setting("Animations", "Slide the Agent panel and fade in menus.")
+                                .child(motion),
+                        ),
+                )
+                .child(heading("HISTORY"))
+                .child(
+                    group().child(
+                        setting("Recent files and folders", "Keep files on disk.").child(
+                            button(t, "clear-recent", "Clear history", !p.recent.is_empty())
+                                .h(px(28.))
+                                .text_xs()
+                                .on_click(cx.listener(|v, _, w, cx| {
+                                    v.prefs.recent.clear();
+                                    v.save_appearance(w, cx)
+                                })),
+                        ),
                     ),
-            )
-            .child(heading("HISTORY"))
-            .child(
-                group().child(
-                    setting("Recent files and folders", "Keep files on disk.").child(
-                        button(t, "clear-recent", "Clear history", !p.recent.is_empty())
-                            .h(px(28.))
-                            .text_xs()
-                            .on_click(cx.listener(|v, _, w, cx| {
-                                v.prefs.recent.clear();
-                                v.save_appearance(w, cx)
-                            })),
-                    ),
-                ),
-            );
+                );
         column().flex_1().min_w_0().child(
             div()
                 .id("appearance-scroll")

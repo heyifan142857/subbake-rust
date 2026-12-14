@@ -20,7 +20,7 @@ pub struct Theme {
 impl Theme {
     pub fn from_preferences(p: &crate::preferences::Preferences) -> Self {
         let mut t = Self::new(p.dark);
-        t.radius = p.controls.radius();
+
         if p.material != crate::preferences::Material::Solid {
             t.surface = t.panel.opacity(f32::from(p.opacity) / 100.);
             t.bg = t.bg.opacity(f32::from(p.opacity) / 100.);

@@ -17,29 +17,92 @@ impl Workspace {
         let panel = column().flex_1().min_w_0().bg(t.bg);
         let Some(doc) = &self.session.document else {
             if let Some(s) = &self.series {
-                let current = s
+                let files: Vec<_> = s
                     .snapshot
                     .episodes
                     .iter()
-                    .find(|e| Some(&e.id) == s.snapshot.current.as_ref());
-                let mut empty = panel.items_center().justify_center().gap_4();
-                if let Some(ep) = current {
-                    empty = empty.child(div().text_2xl().child(ep.id.clone()));
-                    if let Some(source) = &ep.source {
-                        empty = empty.child(div().text_color(t.muted).child(source.label()));
-                        if matches!(source, subbake_app::workspace::EpisodeSource::Audio(..)) {
-                            empty = empty.child(
-                                "Transcribe locally, then translate with the current profile.",
-                            );
-                        }
-                        return empty.child(
-                            primary(t, "translate-current", "Process episode", self.idle())
-                                .on_click(cx.listener(|v, _, _, cx| v.enqueue("Current", cx))),
-                        );
-                    }
-                    return empty.child("Needs attention · Select a source in Episodes.");
+                    .enumerate()
+                    .flat_map(|(i, ep)| (0..ep.choices.len()).map(move |j| (i, j)))
+                    .collect();
+                if files.is_empty() {
+                    return panel
+                        .items_center()
+                        .justify_center()
+                        .child("No supported files in this folder.");
                 }
-                return empty.child("No episodes found in this folder.");
+                return panel
+                    .child(
+                        row()
+                            .h(px(42.))
+                            .px_4()
+                            .gap_2()
+                            .border_b_1()
+                            .border_color(t.line)
+                            .child(icon("folder", t.accent))
+                            .child("Workspace files")
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(t.muted)
+                                    .child(files.len().to_string()),
+                            ),
+                    )
+                    .child(
+                        uniform_list(
+                            "workspace-files",
+                            files.len(),
+                            cx.processor(move |v, range: std::ops::Range<usize>, _, cx| {
+                                let Some(series) = &v.series else {
+                                    return Vec::new();
+                                };
+                                range
+                                    .filter_map(|index| {
+                                        let &(i, j) = files.get(index)?;
+                                        let ep = series.snapshot.episodes.get(i)?;
+                                        let src = ep.choices.get(j)?.clone();
+                                        let media = matches!(
+                                            src,
+                                            subbake_app::workspace::EpisodeSource::Media(_)
+                                        );
+                                        let id = ep.id.clone();
+                                        Some(
+                                            row()
+                                                .id(("entry", index))
+                                                .w_full()
+                                                .h(px(40.))
+                                                .gap_3()
+                                                .px_4()
+                                                .border_b_1()
+                                                .border_color(t.line)
+                                                .cursor_pointer()
+                                                .hover(|r| r.bg(t.raised))
+                                                .child(
+                                                    icon(
+                                                        if media { "file" } else { "cc" },
+                                                        t.muted,
+                                                    )
+                                                    .size(px(16.)),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .truncate()
+                                                        .child(src.label()),
+                                                )
+                                                .child(div().text_xs().text_color(t.muted).child(
+                                                    if media { "Media" } else { "Subtitles" },
+                                                ))
+                                                .on_click(cx.listener(move |v, _, _, cx| {
+                                                    v.select_file(&id, &src, cx)
+                                                })),
+                                        )
+                                    })
+                                    .collect()
+                            }),
+                        )
+                        .flex_1(),
+                    );
             }
             return self.welcome(cx);
         };

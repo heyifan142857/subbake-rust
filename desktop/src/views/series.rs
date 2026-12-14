@@ -73,7 +73,58 @@ impl Workspace {
             c.overrides.output.bilingual = o.bilingual;
         }
         self.series = Some(s);
-        self.preview_episode(cx);
+        self.preview_id += 1;
+        self.session.document = None;
+        self.scroll = UniformListScrollHandle::new();
+        self.selected = None;
+        self.issues = false;
+        cx.notify();
+    }
+    pub(super) fn show_files(&mut self, cx: &mut Context<Self>) {
+        self.preview_id += 1;
+        self.report = None;
+        self.memory = None;
+        self.session.document = None;
+        self.selected = None;
+        self.issues = false;
+        self.options = false;
+        cx.notify();
+    }
+    pub(super) fn select_file(&mut self, id: &str, src: &EpisodeSource, cx: &mut Context<Self>) {
+        let Some(s) = &mut self.series else { return };
+        let Some(ep) = s
+            .snapshot
+            .episodes
+            .iter_mut()
+            .find(|ep| ep.id == id && ep.choices.contains(src))
+        else {
+            return;
+        };
+        let locked = s.snapshot.queue.pending.contains(&ep.id)
+            || matches!(ep.state, JobState::Completed | JobState::Running);
+        if locked
+            && !ep
+                .source
+                .as_ref()
+                .is_some_and(|choice| choice.path() == src.path())
+        {
+            self.session.message = Some(
+                "Create a revision or remove this episode from the queue before switching sources."
+                    .into(),
+            );
+            cx.notify();
+            return;
+        }
+        s.snapshot.current = Some(id.into());
+        if !locked {
+            if let EpisodeSource::Media(path) = src {
+                self.ask_episode_media(path, cx);
+                return;
+            }
+            ep.source = Some(src.clone());
+            ep.original = None;
+        }
+        self.preview_episode(cx)
     }
     pub(super) fn toggle_browser(&mut self, cx: &mut Context<Self>) {
         if let Some(s) = &mut self.series {
@@ -324,6 +375,11 @@ impl Workspace {
             let current = a.current.as_ref() == Some(&id);
             let queued = a.queue.pending.contains(&id);
             let state = match &ep.state {
+                _ if ep.source.is_none()
+                    && matches!(ep.choices.as_slice(), [EpisodeSource::Media(_)]) =>
+                {
+                    "Media"
+                }
                 _ if ep.source.is_none() => "Needs attention",
                 JobState::Pending if queued => "Queued",
                 JobState::Pending => "Ready",
@@ -375,7 +431,7 @@ impl Workspace {
                                         w.snapshot.scroll.insert(old, top);
                                     }
                                     w.snapshot.current = Some(id.clone());
-                                    v.preview_episode(cx)
+                                    v.select_episode(cx)
                                 }
                             })),
                     ),
@@ -448,8 +504,9 @@ impl Workspace {
                     );
                 }
                 for (j, src) in ep.choices.iter().enumerate() {
-                    let active = ep.source.as_ref() == Some(src);
+                    let active = ep.source.as_ref().is_some_and(|s| s.path() == src.path());
                     let src = src.clone();
+                    let ep_id = ep.id.clone();
                     list = list.child(
                         div()
                             .id(("src", j))
@@ -470,16 +527,7 @@ impl Workspace {
                                     && ep.state != JobState::Completed,
                                 |d| {
                                     d.on_click(cx.listener(move |v, _, _, cx| {
-                                        if let Some(s) = &mut v.series
-                                            && let Some(e) =
-                                                s.snapshot.episodes.iter_mut().find(|e| {
-                                                    Some(&e.id) == s.snapshot.current.as_ref()
-                                                })
-                                        {
-                                            e.source = Some(src.clone());
-                                            e.original = None;
-                                            v.preview_episode(cx)
-                                        }
+                                        v.select_file(&ep_id, &src, cx);
                                     }))
                                 },
                             ),
