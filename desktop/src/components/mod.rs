@@ -54,6 +54,7 @@ pub fn icon(name: &str, color: gpui::Hsla) -> gpui::Svg {
         "gear" => {
             "M9 3L10 1H14L15 4L18 5L21 5L23 9L21 11V14L23 16L21 20L18 19L15 21L14 23H10L9 20L6 19L3 20L1 16L3 14V10L1 8L3 4L6 5Z M16 12A4 4 0 1 1 8 12A4 4 0 1 1 16 12"
         }
+        "menu" => "M3 6H21M3 12H21M3 18H21",
         "server" => "M3 4H21V10H3ZM3 14H21V20H3ZM6 7H8M6 17H8",
         "info" => "M22 12A10 10 0 1 1 2 12A10 10 0 1 1 22 12M12 11V17M12 7V7.3",
         "user" => "M16 8A4 4 0 1 1 8 8A4 4 0 1 1 16 8M4 21Q4 15 12 15Q20 15 20 21",

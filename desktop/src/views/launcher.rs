@@ -65,6 +65,7 @@ impl Workspace {
         if !self.idle() {
             return;
         }
+        self.app_menu = None;
         self.focus.focus(w, cx);
         self.menu = None;
         self.options = false;
@@ -86,6 +87,7 @@ impl Workspace {
         cx.notify()
     }
     fn invoke(&mut self, action: &Action, w: &mut Window, cx: &mut Context<Self>) {
+        self.app_menu = None;
         self.palette = None;
         self.focus.focus(w, cx);
         match action {
@@ -429,5 +431,257 @@ impl Workspace {
                             .child(right),
                     ),
             )
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct MenuState {
+    group: usize,
+    index: usize,
+}
+const GROUPS: [&str; 3] = ["File", "View", "Settings"];
+const SWITCH: usize = GROUPS.len();
+const TAB: f32 = 72.;
+impl Workspace {
+    fn menu_items(&self, group: usize) -> Vec<Item> {
+        let mut items = self.items(false, "");
+        if group == SWITCH {
+            let mut recent = Vec::new();
+            if self.idle() && self.editor.is_none() {
+                recent.push(Item::new(
+                    "Open workspace…",
+                    "Ctrl Shift O",
+                    "folder",
+                    Action::Folder,
+                ));
+                recent.extend(
+                    self.prefs
+                        .recent
+                        .iter()
+                        .filter(|p| self.series.as_ref().is_none_or(|s| s.root != **p))
+                        .take(8)
+                        .map(|path| {
+                            Item::new(
+                                path.display().to_string(),
+                                "Recent",
+                                "hist",
+                                Action::Recent(path.clone()),
+                            )
+                        }),
+                );
+            }
+            return recent;
+        }
+        items.retain(|i| match i.action {
+            Action::File | Action::Folder | Action::Quick => group == 0,
+            Action::Settings | Action::Appearance => group == 2,
+            _ => group == 1,
+        });
+        if group == 1 {
+            items.insert(
+                0,
+                Item::new("Command palette", "Ctrl Shift P", "opts", Action::Commands),
+            )
+        }
+        items
+    }
+    pub(super) fn open_menu(&mut self, group: usize, w: &mut Window, cx: &mut Context<Self>) {
+        self.focus.focus(w, cx);
+        self.menu = None;
+        self.app_menu = Some(MenuState { group, index: 0 });
+        cx.notify()
+    }
+    pub(super) fn menu_key(&mut self, key: &str, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(mut state) = self.app_menu else {
+            return;
+        };
+        let items = self.menu_items(state.group);
+        let n = items.len().max(1);
+        match key {
+            "escape" | "f10" => {
+                self.app_menu = None;
+                cx.notify();
+                return;
+            }
+            "left" | "right" if state.group != SWITCH => {
+                let delta = if key == "left" { GROUPS.len() - 1 } else { 1 };
+                self.open_menu((state.group + delta) % GROUPS.len(), w, cx);
+                return;
+            }
+            "down" => state.index = (state.index + 1) % n,
+            "up" => state.index = (state.index + n - 1) % n,
+            "enter" => {
+                if let Some(i) = items.get(state.index) {
+                    self.invoke(&i.action, w, cx)
+                }
+                return;
+            }
+            _ => return,
+        }
+        self.app_menu = Some(state);
+        cx.notify()
+    }
+    pub(super) fn menu_strip(&self, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let active = self.app_menu.map(|s| s.group);
+        if active.is_some_and(|g| g != SWITCH) {
+            return row()
+                .flex_none()
+                .children(GROUPS.iter().enumerate().map(|(i, label)| {
+                    tool(t, label)
+                        .w(px(TAB))
+                        .h(px(26.))
+                        .justify_center()
+                        .text_xs()
+                        .child(*label)
+                        .when(active == Some(i), |b| b.bg(t.tint).text_color(t.accent))
+                        .on_hover(cx.listener(move |v, hover: &bool, w, cx| {
+                            if *hover
+                                && v.app_menu
+                                    .is_some_and(|s| s.group != i && s.group != SWITCH)
+                            {
+                                v.open_menu(i, w, cx)
+                            }
+                        }))
+                        .on_click(cx.listener(move |v, _, w, cx| {
+                            if v.app_menu.is_some_and(|s| s.group == i) {
+                                v.app_menu = None;
+                                cx.notify()
+                            } else {
+                                v.open_menu(i, w, cx)
+                            }
+                        }))
+                }));
+        }
+        let root = self
+            .series
+            .as_ref()
+            .map(|s| s.root.as_path())
+            .or_else(|| self.session.document.as_ref()?.input.document.path.parent());
+        let name = root
+            .map(|p| {
+                p.file_name()
+                    .unwrap_or(p.as_os_str())
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "Open workspace".into());
+        let switch = self.idle() && self.editor.is_none();
+        row()
+            .gap_1()
+            .child(
+                tool(t, "hamburger")
+                    .size(px(26.))
+                    .px_0()
+                    .justify_center()
+                    .child(icon("menu", t.text))
+                    .on_click(cx.listener(|v, _, w, cx| {
+                        v.open_menu(if v.editor.is_some() { 2 } else { 0 }, w, cx)
+                    })),
+            )
+            .child(
+                row()
+                    .id("workspace-switch")
+                    .px_2()
+                    .h(px(26.))
+                    .rounded(px(t.radius))
+                    .gap_1()
+                    .text_sm()
+                    .child(div().truncate().max_w(px(200.)).child(name))
+                    .when(switch, |b| {
+                        b.cursor_pointer()
+                            .hover(|d| d.bg(t.raised))
+                            .child(icon("down", t.muted).size(px(12.)))
+                            .on_click(cx.listener(|v, _, w, cx| {
+                                if v.app_menu.is_some() {
+                                    v.app_menu = None;
+                                    cx.notify()
+                                } else {
+                                    v.open_menu(SWITCH, w, cx)
+                                }
+                            }))
+                    }),
+            )
+            .when(self.series.is_some() && self.editor.is_none(), |d| {
+                d.child(
+                    tool(t, "browser")
+                        .h(px(26.))
+                        .child(icon("cc", t.accent))
+                        .on_click(cx.listener(|v, _, _, cx| {
+                            v.app_menu = None;
+                            v.toggle_browser(cx)
+                        })),
+                )
+            })
+    }
+    pub(super) fn menu_popup(&self, state: MenuState, cx: &Context<Self>) -> Div {
+        let t = self.theme;
+        let items = self.menu_items(state.group);
+        let left = if state.group == SWITCH {
+            38.
+        } else {
+            8. + state.group as f32 * TAB
+        };
+        let panel = column()
+            .id("menu-popup")
+            .absolute()
+            .left(px(left))
+            .top_0()
+            .w(px(if state.group == SWITCH { 400. } else { 290. }))
+            .p_1()
+            .rounded_md()
+            .border_1()
+            .border_color(t.line)
+            .bg(t.panel)
+            .shadow_lg()
+            .text_color(t.text)
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .when(items.is_empty(), |d| {
+                d.child(
+                    div()
+                        .p_2()
+                        .text_color(t.muted)
+                        .child("No actions available"),
+                )
+            })
+            .children(items.into_iter().enumerate().map(|(i, item)| {
+                row()
+                    .id(("menu-option", i))
+                    .h(px(30.))
+                    .gap_2()
+                    .px_2()
+                    .rounded_sm()
+                    .cursor_pointer()
+                    .when(i == state.index, |d| d.bg(t.tint))
+                    .child(icon(item.symbol, t.muted).size(px(15.)))
+                    .child(div().flex_1().min_w_0().truncate().child(item.name))
+                    .child(div().text_xs().text_color(t.muted).child(item.key))
+                    .on_hover(cx.listener(move |v, hover: &bool, _, cx| {
+                        if *hover
+                            && let Some(menu) = &mut v.app_menu
+                            && menu.index != i
+                        {
+                            menu.index = i;
+                            cx.notify()
+                        }
+                    }))
+                    .on_click(cx.listener(move |v, _, w, cx| v.invoke(&item.action, w, cx)))
+            }));
+        div()
+            .absolute()
+            .top(px(BAR_HEIGHT))
+            .bottom_0()
+            .left_0()
+            .right_0()
+            .occlude()
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|v, _, _, cx| {
+                    v.app_menu = None;
+                    cx.notify()
+                }),
+            )
+            .child(panel)
     }
 }

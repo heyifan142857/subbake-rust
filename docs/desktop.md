@@ -62,7 +62,13 @@ restore, and close. Closing uses the same cancellation and workspace save
 path as the desktop close request. When the window manager supplies its
 own decorations, Studio leaves those controls to the system.
 
-Open **Commands** for Quick open and Settings. The sparkle toggles Agent
+Click the top-left menu or press F10. Hover over File, View or Settings
+to switch menus, or use the arrow keys, Enter and Escape. File includes
+Quick open and View includes the command palette. The workspace switcher
+beside the menu shows the series root, or the parent folder for a single
+file. Use it to open a folder or return to a recent project. Opening one
+file does not scan its parent folder. Both bars span the full window,
+including the Agent panel. The sparkle toggles Agent
 (Ctrl+J). **Settings → Appearance** separates floating window corners from
 control corners. Buttons and fields default to a 6 px radius. Drag the
 background opacity slider or use the step buttons for 1% adjustments.

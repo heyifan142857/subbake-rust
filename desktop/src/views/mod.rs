@@ -23,7 +23,9 @@ use gpui::{
 use settings::Editor;
 use std::path::PathBuf;
 
+const BAR_HEIGHT: f32 = 34.;
 pub struct Workspace {
+    app_menu: Option<launcher::MenuState>,
     series: Option<Box<subbake_app::workspace::Workspace>>,
     preview_id: u64,
     queue_view: bool,
@@ -69,6 +71,7 @@ impl Workspace {
             let focus = cx.focus_handle();
             focus.focus(window, cx);
             let mut view = Self {
+                app_menu: None,
                 series: None,
                 preview_id: 0,
                 queue_view: false,
@@ -389,17 +392,10 @@ impl Workspace {
         let s = &self.session;
         let mut bar = row()
             .px_3()
-            .py_1()
             .gap_3()
             .bg(t.surface)
-            .min_h(px(
-                if self.session.document.is_none() && self.series.is_none() && self.active.is_none()
-                {
-                    28.
-                } else {
-                    38.
-                },
-            ))
+            .w_full()
+            .h(px(BAR_HEIGHT))
             .flex_none()
             .border_t_1()
             .border_color(t.line)
@@ -432,8 +428,8 @@ impl Workspace {
                 .or_else(|| progress.map(|p| p.stage.replace('_', " ")))
                 .unwrap_or_else(|| "Preheating…".into());
             bar = bar.child(
-                column()
-                    .gap_1()
+                row()
+                    .gap_2()
                     .child(
                         div()
                             .text_color(t.text)
@@ -464,14 +460,15 @@ impl Workspace {
                 bar = bar.child(self.totals(s));
             }
             return bar.justify_between().child(
-                button(t, "cancel", "Cancel", !active.cancelling).on_click(cx.listener(
-                    |view, _, _, cx| {
+                button(t, "cancel", "Cancel", !active.cancelling)
+                    .h(px(26.))
+                    .text_xs()
+                    .on_click(cx.listener(|view, _, _, cx| {
                         if let Some(active) = &mut view.active {
                             active.cancel();
                             cx.notify();
                         }
-                    },
-                )),
+                    })),
             );
         }
         if let Some(pending) = &s.pending {
@@ -485,16 +482,24 @@ impl Workspace {
                     div()
                         .flex_1()
                         .min_w_0()
+                        .max_h(px(26.))
+                        .id("overwrite-path")
+                        .overflow_y_scroll()
                         .child(format!("Replace existing file {}?", path.display())),
                 )
-                .child(button(t, "decline", "Cancel", true).on_click(cx.listener(
-                    |view, _, _, cx| {
-                        view.session.pending = None;
-                        cx.notify();
-                    },
-                )))
+                .child(
+                    button(t, "decline", "Cancel", true)
+                        .h(px(26.))
+                        .text_xs()
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            view.session.pending = None;
+                            cx.notify();
+                        })),
+                )
                 .child(
                     button(t, "confirm", "Replace", true)
+                        .h(px(26.))
+                        .text_xs()
                         .text_color(t.danger)
                         .on_click(cx.listener(|view, _, _, cx| {
                             if let Some(mut request) = view.session.pending.take() {
@@ -523,7 +528,7 @@ impl Workspace {
                     .id("status")
                     .flex_1()
                     .min_w_0()
-                    .max_h(px(72.))
+                    .max_h(px(26.))
                     .overflow_y_scroll()
                     .text_color(color)
                     .child(message),
@@ -536,6 +541,8 @@ impl Workspace {
         {
             bar = bar.child(
                 button(t, "reveal", "Show in folder", true)
+                    .h(px(26.))
+                    .text_xs()
                     .on_click(move |_, _, cx| cx.reveal_path(&path)),
             );
         }
@@ -543,6 +550,8 @@ impl Workspace {
             bar = bar
                 .child(
                     tool(t, "options")
+                        .h(px(26.))
+                        .text_xs()
                         .child(icon("opts", t.muted))
                         .child("Options")
                         .when(self.options, |b| b.bg(t.tint))
@@ -573,6 +582,7 @@ impl Workspace {
             )
     }
     fn toggle_agent(&mut self, cx: &mut Context<Self>) {
+        self.app_menu = None;
         if self.editor.is_none() {
             self.agent = !self.agent;
             self.options = false;
@@ -615,28 +625,17 @@ impl Render for Workspace {
         let options =
             self.options && !editing && (self.session.document.is_some() || self.series.is_some());
         let titlebar = row()
-            .h(px(38.))
+            .w_full()
+            .h(px(BAR_HEIGHT))
             .rounded_tl(edge)
             .rounded_tr(edge)
             .bg(t.surface)
             .border_b_1()
             .border_color(t.line)
             .flex_none()
-            .pl_4()
-            .pr_2()
-            .gap_2()
-            .when(self.series.is_some() && !editing, |e| {
-                e.child(
-                    tool(t, "browser")
-                        .child(icon("cc", t.accent))
-                        .child("Episodes")
-                        .when(
-                            self.series.as_ref().is_some_and(|w| !w.snapshot.collapsed),
-                            |b| b.bg(t.tint).text_color(t.accent),
-                        )
-                        .on_click(cx.listener(|v, _, _, cx| v.toggle_browser(cx))),
-                )
-            })
+            .px_2()
+            .gap_1()
+            .child(self.menu_strip(cx))
             .child(
                 row()
                     .flex_1()
@@ -645,7 +644,11 @@ impl Render for Workspace {
                     .gap_2()
                     .on_mouse_down(
                         gpui::MouseButton::Left,
-                        cx.listener(|v, e: &gpui::MouseDownEvent, w, _| {
+                        cx.listener(|v, e: &gpui::MouseDownEvent, w, cx| {
+                            if v.app_menu.take().is_some() {
+                                cx.notify();
+                                return;
+                            }
                             v.move_start = None;
                             if e.click_count == 2 {
                                 chrome::toggle_zoom(w)
@@ -657,26 +660,13 @@ impl Render for Workspace {
                     .on_mouse_down(gpui::MouseButton::Right, |e, w, _| {
                         w.show_window_menu(e.position)
                     })
-                    .child(
-                        div()
-                            .text_lg()
-                            .font_weight(FontWeight::BOLD)
-                            .child(
-                                self.series
-                                    .as_ref()
-                                    .and_then(|w| w.root.file_name())
-                                    .map_or_else(
-                                        || "SubBake".to_string(),
-                                        |s| s.to_string_lossy().into_owned(),
-                                    ),
-                            )
-                            .max_w(px(160.))
-                            .truncate(),
+                    .when(
+                        self.session.document.is_some() && self.app_menu.is_none(),
+                        |el| {
+                            el.child(div().text_color(t.muted).child("/"))
+                                .child(icon("file", t.muted).size(px(14.)))
+                        },
                     )
-                    .when_some(self.session.document.as_ref(), |el, _| {
-                        el.child(div().text_color(t.muted).child("/"))
-                            .child(icon("file", t.muted))
-                    })
                     .child(
                         div().flex_1().min_w_0().truncate().child(
                             self.session
@@ -690,15 +680,6 @@ impl Render for Workspace {
             )
             .when(!editing, |el| {
                 el.child(
-                    tool(t, "commands")
-                        .h(px(28.))
-                        .text_xs()
-                        .child(icon("search", t.muted).size(px(15.)))
-                        .child("Commands")
-                        .child(icon("down", t.muted).size(px(13.)))
-                        .on_click(cx.listener(|v, _, w, cx| v.launch(false, w, cx))),
-                )
-                .child(
                     tool(t, "agent")
                         .h(px(28.))
                         .gap_1()
@@ -776,12 +757,7 @@ impl Render for Workspace {
                                 .child(self.sidebar(cx)),
                         )
                     })
-            })
-            .child(
-                self.footer(cx)
-                    .rounded_bl(edge)
-                    .when(!agent || drawer, |d| d.rounded_br(edge)),
-            );
+            });
         column()
             .size_full()
             .relative()
@@ -832,7 +808,15 @@ impl Render for Workspace {
             )
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
                 let key = &event.keystroke;
-                if view.palette.is_some() {
+                if key.modifiers.control && view.app_menu.take().is_some() {
+                    cx.notify()
+                }
+                if view.app_menu.is_some() && !key.modifiers.control {
+                    view.menu_key(&key.key, window, cx);
+                    cx.stop_propagation();
+                } else if key.key == "f10" && view.palette.is_none() {
+                    view.open_menu(0, window, cx);
+                } else if view.palette.is_some() {
                     view.palette_key(&key.key, window, cx);
                     if matches!(key.key.as_str(), "up" | "down" | "escape" | "enter") {
                         cx.stop_propagation();
@@ -899,13 +883,16 @@ impl Render for Workspace {
                                 .when(drawer, |p| p.absolute().right_0().top_0().occlude())
                                 .child(
                                     self.agent_panel(cx)
-                                        .rounded_br(edge)
                                         .relative()
                                         .child(self.splitter(true, cx)),
                                 ),
                         )
                     }),
             )
+            .child(self.footer(cx).rounded_bl(edge).rounded_br(edge))
+            .when_some(self.app_menu, |d, state| {
+                d.child(self.menu_popup(state, cx))
+            })
             .when(floating, chrome::borders)
             .when(self.palette.is_some(), |el| {
                 el.child(self.palette_panel(cx))
