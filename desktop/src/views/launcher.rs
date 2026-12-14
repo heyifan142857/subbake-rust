@@ -5,6 +5,7 @@ enum Action {
     File,
     Folder,
     Agent,
+    Terminal,
     Settings,
     Quick,
     Commands,
@@ -86,6 +87,7 @@ impl Workspace {
         match action {
             Action::File => self.pick(false, cx),
             Action::Folder => self.dialog(false, true, cx),
+            Action::Terminal => self.toggle_terminal(w, cx),
             Action::Agent => self.toggle_agent(cx),
             Action::Settings => self.settings(w, cx),
             Action::Quick => self.launch(true, w, cx),
@@ -101,11 +103,7 @@ impl Workspace {
                 }
             }
             Action::Quality => self.inspect_season(cx),
-            Action::Options => {
-                self.options = !self.options;
-                self.agent = false;
-                self.menu = None;
-            }
+            Action::Options => self.toggle_options(cx),
             Action::Recent(path) => {
                 if self.idle() {
                     self.run(Command::Open(path.clone()), cx)
@@ -160,6 +158,12 @@ impl Workspace {
                 );
             }
             result.push(Item::new("Quick open", "Ctrl P", "file", Action::Quick));
+            result.push(Item::new(
+                "Toggle terminal",
+                "Ctrl `",
+                "terminal",
+                Action::Terminal,
+            ));
             result.push(Item::new("Toggle Agent", "Ctrl J", "star", Action::Agent));
             if self.series.is_some() {
                 result.push(Item::new("Workspace files", "", "folder", Action::Files));
@@ -545,17 +549,6 @@ impl Workspace {
                             }))
                     }),
             )
-            .when(self.series.is_some() && self.editor.is_none(), |d| {
-                d.child(
-                    tool(t, "browser")
-                        .h(px(26.))
-                        .child(icon("cc", t.accent))
-                        .on_click(cx.listener(|v, _, _, cx| {
-                            v.app_menu = None;
-                            v.toggle_browser(cx)
-                        })),
-                )
-            })
     }
     pub(super) fn menu_popup(
         &self,

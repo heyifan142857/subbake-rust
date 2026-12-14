@@ -201,7 +201,7 @@ impl Workspace {
         }
         cx.notify()
     }
-    pub(super) fn editor_area(&self, cx: &Context<Self>) -> Div {
+    pub(super) fn editor_area(&self, width: f32, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let mut area = column().flex_1().min_w_0().h_full().bg(t.bg);
         if !self.tabs.entries.is_empty() {
@@ -291,7 +291,7 @@ impl Workspace {
             }
             area = area.child(strip)
         }
-        area.child(self.preview_panel(cx))
+        area.child(self.preview_panel(width, cx))
     }
 }
 

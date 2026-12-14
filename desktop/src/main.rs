@@ -2,6 +2,7 @@ mod components;
 mod preferences;
 mod state;
 mod tasks;
+mod terminal;
 mod theme;
 mod views;
 

@@ -5949,16 +5949,19 @@ dependencies = [
 name = "subbake-desktop"
 version = "0.2.0-alpha.2"
 dependencies = [
+ "anyhow",
  "async-channel",
  "futures-lite",
  "gpui",
  "gpui_platform",
+ "portable-pty",
  "serde",
  "serde_json",
  "subbake-agent",
  "subbake-app",
  "tempfile",
  "unicode-segmentation",
+ "vt100",
 ]
 
 [[package]]

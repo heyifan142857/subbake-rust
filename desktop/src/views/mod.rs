@@ -1,6 +1,7 @@
 mod agent;
 mod appearance;
 mod chrome;
+mod dock;
 mod launcher;
 mod media;
 mod memory;
@@ -28,6 +29,7 @@ use std::path::PathBuf;
 
 const BAR_HEIGHT: f32 = 34.;
 pub struct Workspace {
+    terminal: dock::Terminal,
     app_menu: Option<launcher::MenuState>,
     media: Option<media::Prompt>,
     series: Option<Box<subbake_app::workspace::Workspace>>,
@@ -77,6 +79,7 @@ impl Workspace {
             let focus = cx.focus_handle();
             focus.focus(window, cx);
             let mut view = Self {
+                terminal: dock::Terminal::new(cx),
                 app_menu: None,
                 media: None,
                 series: None,
@@ -414,18 +417,15 @@ impl Workspace {
         .detach();
     }
 
-    fn footer(&self, cx: &Context<Self>) -> Div {
+    fn status(&self, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let s = &self.session;
         let mut bar = row()
-            .px_3()
-            .gap_3()
-            .bg(t.surface)
-            .w_full()
-            .h(px(BAR_HEIGHT))
-            .flex_none()
-            .border_t_1()
-            .border_color(t.line)
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .px_2()
+            .gap_2()
             .text_color(t.muted)
             .text_xs();
         if let Some(active) = &self.active {
@@ -541,12 +541,17 @@ impl Workspace {
         } else if let Some(text) = &s.message {
             (t.accent, text.clone())
         } else if let Some(doc) = &s.document {
-            (t.muted, doc.input.document.path.display().to_string())
+            {
+                let path = &doc.input.document.path;
+                let display = self
+                    .series
+                    .as_ref()
+                    .and_then(|s| path.strip_prefix(&s.root).ok())
+                    .unwrap_or(path);
+                (t.muted, display.display().to_string())
+            }
         } else {
-            (
-                t.muted,
-                "Ready  ·  SRT, VTT, ASS, SSA, TTML, DFXP, TXT".into(),
-            )
+            (t.muted, "Ready".into())
         };
         bar = bar
             .child(div().size(px(7.)).rounded_full().bg(color))
@@ -555,8 +560,7 @@ impl Workspace {
                     .id("status")
                     .flex_1()
                     .min_w_0()
-                    .max_h(px(26.))
-                    .overflow_y_scroll()
+                    .truncate()
                     .text_color(color)
                     .child(message),
             );
@@ -574,22 +578,7 @@ impl Workspace {
             );
         }
         if self.editor.is_none() && (s.document.is_some() || self.series.is_some()) {
-            bar = bar
-                .child(
-                    tool(t, "options")
-                        .h(px(26.))
-                        .text_xs()
-                        .child(icon("opts", t.muted))
-                        .child("Options")
-                        .when(self.options, |b| b.bg(t.tint))
-                        .on_click(cx.listener(|v, _, _, cx| {
-                            v.options = !v.options;
-                            v.agent = false;
-                            v.menu = None;
-                            cx.notify();
-                        })),
-                )
-                .child(self.translate_button(cx));
+            bar = bar.child(self.translate_button(cx));
         }
         bar
     }
@@ -626,14 +615,6 @@ impl Render for Workspace {
         if self.media.is_some() && !self.focus.is_focused(window) {
             self.focus.focus(window, cx);
         }
-        let drawer = window.viewport_size().width
-            < px(740.
-                + self.right
-                + if self.series.as_ref().is_some_and(|s| !s.snapshot.collapsed) {
-                    self.left
-                } else {
-                    0.
-                });
         let client = matches!(
             window.window_decorations(),
             gpui::Decorations::Client { .. }
@@ -649,11 +630,12 @@ impl Render for Workspace {
         }
 
         let agent = self.agent && !editing;
-        let reveal = self
-            .reveal
-            .update(agent, self.prefs.motion && !editing, window);
-        let options =
-            self.options && !editing && (self.session.document.is_some() || self.series.is_some());
+        let reveal = self.reveal.update(
+            agent,
+            self.prefs.motion && !editing && !self.options,
+            window,
+        );
+        let options = self.options && !editing;
         let titlebar = row()
             .w_full()
             .h(px(BAR_HEIGHT))
@@ -691,19 +673,6 @@ impl Render for Workspace {
                         w.show_window_menu(e.position)
                     }),
             )
-            .when(!editing, |el| {
-                el.child(
-                    tool(t, "agent")
-                        .h(px(28.))
-                        .gap_1()
-                        .when(agent, |b| b.bg(t.tint))
-                        .child(icon("star", if agent { t.accent } else { t.muted }))
-                        .child(
-                            icon(if agent { "expand" } else { "collapse" }, t.muted).size(px(12.)),
-                        )
-                        .on_click(cx.listener(|v, _, _, cx| v.toggle_agent(cx))),
-                )
-            })
             .when(editing, |el| {
                 el.child(
                     tool(t, "back")
@@ -718,6 +687,43 @@ impl Render for Workspace {
                 d.child(div().w(px(1.)).h(px(18.)).bg(t.line))
                     .child(self.controls(window, cx))
             });
+        let shown = self.terminal.visible && !editing;
+        let slide = self
+            .terminal
+            .slide
+            .update(shown, self.prefs.motion && !editing, window);
+        let height = self
+            .terminal
+            .height
+            .min(f32::from(window.viewport_size().height) - 230.);
+        let width = f32::from(window.viewport_size().width);
+        let left = if self.series.as_ref().is_some_and(|s| !s.snapshot.collapsed)
+            && width >= 640. + self.left
+        {
+            self.left
+        } else {
+            0.
+        };
+        let right = if options {
+            sidebar::WIDTH
+        } else {
+            self.right * reveal
+        };
+        let drawer = width - left - right < 480.;
+        let center = width - left - if drawer { 0. } else { right };
+        let term = if slide > 0. {
+            let width = (width - left - right).max(240.);
+            Some(
+                div()
+                    .w_full()
+                    .h(px(height * slide))
+                    .flex_none()
+                    .overflow_hidden()
+                    .child(self.terminal_panel(width, height, window, cx)),
+            )
+        } else {
+            None
+        };
         let workspace = column()
             .flex_1()
             .min_w_0()
@@ -737,13 +743,22 @@ impl Render for Workspace {
                             && window.viewport_size().width >= px(640. + self.left),
                         |el| el.child(self.browser(cx)),
                     )
-                    .child(if let Some(r) = &self.report {
-                        self.report_panel(r, cx).bg(t.bg)
-                    } else if let Some(e) = &self.memory {
-                        self.memory_panel(e, cx).bg(t.bg)
-                    } else {
-                        self.editor_area(cx)
-                    })
+                    .child(
+                        column()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .child(column().flex_1().min_h_0().child(
+                                if let Some(r) = &self.report {
+                                    self.report_panel(r, cx).bg(t.bg)
+                                } else if let Some(e) = &self.memory {
+                                    self.memory_panel(e, cx).bg(t.bg)
+                                } else {
+                                    self.editor_area(center, cx)
+                                },
+                            ))
+                            .children(term),
+                    )
                     .when(
                         self.series.as_ref().is_some_and(|s| !s.snapshot.collapsed)
                             && window.viewport_size().width < px(640. + self.left),
@@ -752,23 +767,16 @@ impl Render for Workspace {
                                 self.browser(cx)
                                     .absolute()
                                     .top_0()
-                                    .bottom_0()
+                                    .bottom(px(height * slide))
                                     .left_0()
                                     .occlude(),
                             )
                         },
                     )
                     .when(options, |el| {
-                        el.child(
-                            div()
-                                .absolute()
-                                .right_0()
-                                .top_0()
-                                .bottom_0()
-                                .flex()
-                                .occlude()
-                                .child(self.sidebar(cx)),
-                        )
+                        el.child(self.sidebar(cx).when(drawer, |d| {
+                            d.absolute().right_0().top_0().bottom_0().occlude()
+                        }))
                     })
             });
         column()
@@ -778,6 +786,16 @@ impl Render for Workspace {
             .text_sm()
             .track_focus(&self.focus)
             .on_mouse_move(cx.listener(|v, e: &gpui::MouseMoveEvent, window, cx| {
+                if v.terminal.resizing {
+                    if e.pressed_button == Some(gpui::MouseButton::Left) {
+                        let h = f32::from(window.viewport_size().height);
+                        v.terminal.height = (h - f32::from(e.position.y) - BAR_HEIGHT)
+                            .clamp(120., (h - 230.).max(120.));
+                        cx.notify();
+                        return;
+                    }
+                    v.terminal.resizing = false;
+                }
                 if v.opacity_drag.is_some() {
                     if e.pressed_button == Some(gpui::MouseButton::Left) {
                         v.slide(e.position.x.into(), window, cx)
@@ -812,6 +830,7 @@ impl Render for Workspace {
             .on_mouse_up(
                 gpui::MouseButton::Left,
                 cx.listener(|v, _, w, cx| {
+                    v.terminal.resizing = false;
                     v.end_slide(w, cx);
                     v.move_start = None;
                     if v.drag.take().is_some() {
@@ -828,6 +847,23 @@ impl Render for Workspace {
                     }
                     cx.stop_propagation();
                     return;
+                }
+                if view.editor.is_none() && view.palette.is_none() {
+                    if key.modifiers.control
+                        && matches!(key.key.as_str(), "`" | "grave" | "backtick")
+                    {
+                        view.toggle_terminal(window, cx);
+                        cx.stop_propagation();
+                        return;
+                    }
+                    if view.terminal.visible
+                        && view.terminal.focus.is_focused(window)
+                        && !(key.modifiers.control && key.key == ",")
+                    {
+                        view.terminal_key(key, window, cx);
+                        cx.stop_propagation();
+                        return;
+                    }
                 }
                 if key.modifiers.control && view.app_menu.take().is_some() {
                     cx.notify()

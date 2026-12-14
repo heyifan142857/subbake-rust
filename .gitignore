@@ -14,3 +14,7 @@ fuzz/Cargo.lock
 
 # Project-local agent guidance is maintained outside the repository history.
 /AGENTS.md
+
+# Private local provider configuration
+/subbake.toml
+/.subbake.toml

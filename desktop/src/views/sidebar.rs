@@ -1,4 +1,5 @@
 use super::*;
+pub(super) const WIDTH: f32 = 336.;
 use crate::state::{Configuration, MODES};
 
 const LANGUAGES: &[&str] = &[
@@ -119,7 +120,7 @@ impl Workspace {
     pub(super) fn sidebar(&self, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let panel = column()
-            .w(px(336.))
+            .w(px(WIDTH))
             .bg(t.panel)
             .flex_none()
             .border_l_1()
@@ -137,7 +138,7 @@ impl Workspace {
             profiles.insert(0, DEFAULT.to_owned());
         }
         let mut fields = column()
-            .id("options")
+            .id("options-fields")
             .flex_1()
             .min_h_0()
             .px_5()

@@ -78,12 +78,33 @@ use square outer corners. The last eight paths and appearance settings are
 stored locally in `$XDG_STATE_HOME/subbake/studio.json` (default
 `~/.local/state/subbake/studio.json`). **Clear history** clears the paths.
 
+## Panels and terminal
+
+Use the bottom-left button to open a folder or toggle the project tree.
+The right end of the status bar contains Terminal, Translation options and
+Agent. An amber icon means the panel is open, even when it has no keyboard
+focus. Options and Agent share the right side. The terminal opens below
+the subtitle editor and can stay open alongside either panel.
+
+Press **Ctrl + grave accent** or click the terminal icon to start a local
+shell. Its initial directory is the current workspace, the standalone
+file's parent or the launch directory. Hiding the terminal preserves the
+running session, its working directory and scrollback. Drag the upper
+edge to resize. Click inside to focus, use Ctrl+Shift+C to copy the visible
+screen and Ctrl+Shift+V to paste. Ctrl+C interrupts a foreground command.
+The trash button ends the session. Enter restarts an exited shell.
+
+**Settings → Terminal** lists detected shells and lets you select an
+executable. Changes apply on the next launch of a shell. The terminal
+runs with your user permissions and is independent of the Agent sandbox.
+Only run commands you trust. No command is sent on opening a directory.
+
 ## Work with subtitles
 
 1. Click **Open file**, press Ctrl+O or drop one SRT, VTT, ASS, SSA, TTML, DFXP or TXT
    file. The app checks it offline. Select an issue to jump to the affected
    subtitle. Click a row to see the full text and both timestamps.
-2. Open **Options** to select a profile, languages, translation mode, bilingual
+2. Click the sliders icon for **Translation options** to select a profile, languages, translation mode, bilingual
    output and destination. Switching profiles resets temporary overrides.
    Mock translation adds a marker to the original text.
 3. Click the translation button or press Ctrl+Enter. The bottom bar shows

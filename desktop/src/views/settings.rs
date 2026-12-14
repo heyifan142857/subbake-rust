@@ -33,6 +33,7 @@ enum Control {
 pub(super) struct Editor {
     pub(super) appearance: bool,
     pub(super) about: bool,
+    terminal: bool,
     page: Page,
     selected: String,
     entries: Vec<String>,
@@ -48,6 +49,7 @@ fn sorted<'a>(names: impl Iterator<Item = &'a String>) -> Vec<String> {
 impl Editor {
     pub fn new(session: &Session, cx: &mut App) -> Self {
         let mut view = Self {
+            terminal: false,
             appearance: false,
             about: false,
             page: Page::Backends,
@@ -348,6 +350,7 @@ impl Workspace {
                     .when(editor.appearance, |b| b.bg(t.tint).text_color(t.accent))
                     .on_click(cx.listener(|v, _, _, cx| {
                         if let Some(e) = &mut v.editor {
+                            e.terminal = false;
                             e.appearance = true;
                             e.about = false;
                             v.local.page = false;
@@ -371,7 +374,11 @@ impl Workspace {
                 )
                 .justify_start()
                 .when(
-                    !editor.appearance && !editor.about && !self.local.page && page == editor.page,
+                    !editor.terminal
+                        && !editor.appearance
+                        && !editor.about
+                        && !self.local.page
+                        && page == editor.page,
                     |b| b.bg(t.tint).text_color(t.accent),
                 )
                 .on_click(cx.listener(move |v, _, _, cx| {
@@ -381,6 +388,7 @@ impl Workspace {
                         v.menu = None;
                         v.session.reset_status();
                         v.local.page = false;
+                        editor.terminal = false;
                         editor.appearance = false;
                         editor.about = false;
                         editor.page = page;
@@ -397,6 +405,7 @@ impl Workspace {
                     .on_click(cx.listener(|v, _, _, cx| {
                         if v.idle() {
                             if let Some(e) = &mut v.editor {
+                                e.terminal = false;
                                 e.appearance = false;
                                 e.about = false;
                             }
@@ -413,11 +422,26 @@ impl Workspace {
             )
             .child(section("APPLICATION"))
             .child(
+                entry("shell-settings", "Terminal", "terminal", true)
+                    .when(editor.terminal, |b| b.bg(t.tint).text_color(t.accent))
+                    .on_click(cx.listener(|v, _, _, cx| {
+                        if let Some(e) = &mut v.editor {
+                            e.terminal = true;
+                            e.about = false;
+                            e.appearance = false;
+                            v.local.page = false;
+                            v.menu = None;
+                            cx.notify()
+                        }
+                    })),
+            )
+            .child(
                 entry("about", "About", "info", true)
                     .justify_start()
                     .when(editor.about, |b| b.bg(t.tint).text_color(t.accent))
                     .on_click(cx.listener(|v, _, _, cx| {
                         if let Some(e) = &mut v.editor {
+                            e.terminal = false;
                             e.appearance = false;
                             e.about = true;
                             v.local.page = false;
@@ -426,6 +450,9 @@ impl Workspace {
                         }
                     })),
             );
+        if editor.terminal {
+            return panel.child(nav).child(self.shell_settings(cx));
+        }
         if editor.appearance {
             return panel.child(nav).child(self.appearance_panel(cx));
         }

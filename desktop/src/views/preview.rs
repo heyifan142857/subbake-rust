@@ -12,7 +12,7 @@ struct SegmentRow<'a> {
 }
 
 impl Workspace {
-    pub(super) fn preview_panel(&self, cx: &Context<Self>) -> Div {
+    pub(super) fn preview_panel(&self, width: f32, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let panel = column().flex_1().min_w_0().bg(t.bg);
         let Some(doc) = &self.session.document else {
@@ -87,6 +87,9 @@ impl Workspace {
             .when_some(
                 self.session.config.as_ref().and_then(|c| c.settings().ok()),
                 |el, s| {
+                    if width < 640. {
+                        return el;
+                    }
                     let opts = s.translation;
                     el.child(
                         tool(t, "summary")
@@ -104,10 +107,7 @@ impl Workspace {
                             )
                             .child(icon("down", t.muted))
                             .on_click(cx.listener(|v, _, _, cx| {
-                                v.options = !v.options;
-                                v.menu = None;
-                                v.agent = false;
-                                cx.notify();
+                                v.toggle_options(cx);
                             })),
                     )
                 },
@@ -191,17 +191,22 @@ impl Workspace {
                 .min_h_0(),
             );
         }
+        // Keep the original legible when both side docks are open.
+        let compact = width < 640.;
+        let compare = !compact || doc.result.is_some() || doc.saved.is_some();
+        let time_width = if compact { 92. } else { 110. };
         panel = panel.child(
             row()
                 .flex_none()
                 .px_5()
                 .gap_4()
+                .when(compact, |r| r.gap_2().px_3())
                 .h(px(44.))
                 .text_color(t.muted)
                 .child(div().w(px(36.)).child("#"))
-                .child(div().w(px(110.)).child("Time"))
+                .child(div().w(px(time_width)).child("Time"))
                 .child(div().flex_1().child("Original"))
-                .child(div().flex_1().child("Translation"))
+                .when(compare, |r| r.child(div().flex_1().child("Translation")))
                 .child(div().w(px(18.))),
         );
         if source.is_empty() {
@@ -211,7 +216,7 @@ impl Workspace {
             uniform_list(
                 "segments",
                 source.len(),
-                cx.processor(|view, range: std::ops::Range<usize>, _, cx| {
+                cx.processor(move |view, range: std::ops::Range<usize>, _, cx| {
                     let t = view.theme;
                     range
                         .filter_map(|ix| {
@@ -228,8 +233,10 @@ impl Workspace {
                                     .w_full()
                                     .px_5()
                                     .gap_4()
+                                    .when(compact, |r| r.gap_2().px_3())
                                     .h(px(60.))
                                     .text_base()
+                                    .when(compact, |r| r.text_sm())
                                     .line_height(px(22.))
                                     .border_b_1()
                                     .border_color(t.line)
@@ -245,7 +252,7 @@ impl Workspace {
                                     )
                                     .child(
                                         column()
-                                            .w(px(110.))
+                                            .w(px(time_width))
                                             .font_family("monospace")
                                             .text_xs()
                                             .text_color(t.muted)
@@ -261,20 +268,22 @@ impl Workspace {
                                             .line_clamp(2)
                                             .child(left.replace('\n', "  ")),
                                     )
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .overflow_hidden()
-                                            .max_h(px(44.))
-                                            .line_clamp(2)
-                                            .text_color(if right.is_some() {
-                                                t.text
-                                            } else {
-                                                t.muted
-                                            })
-                                            .child(right.unwrap_or("—").replace('\n', "  ")),
-                                    )
+                                    .when(compare, |r| {
+                                        r.child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .overflow_hidden()
+                                                .max_h(px(44.))
+                                                .line_clamp(2)
+                                                .text_color(if right.is_some() {
+                                                    t.text
+                                                } else {
+                                                    t.muted
+                                                })
+                                                .child(right.unwrap_or("—").replace('\n', "  ")),
+                                        )
+                                    })
                                     .child(
                                         div()
                                             .w(px(18.))
