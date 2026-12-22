@@ -57,6 +57,8 @@ pub fn icon(name: &str, color: gpui::Hsla) -> gpui::Svg {
             "M4 3H20Q22 3 22 5V19Q22 21 20 21H4Q2 21 2 19V5Q2 3 4 3ZM6 8L10 12L6 16M13 16H18"
         }
         "trash" => "M4 6H20M9 6V3H15V6M6 6L7 21H17L18 6M10 10V17M14 10V17",
+        "split-right" => "M3 4H21V20H3ZM12 4V20",
+        "split-down" => "M3 4H21V20H3ZM3 12H21",
         "copy" => "M8 8H21V21H8ZM4 16H3V3H16V4",
         "minimize" => "M5 12H19",
         "maximize" => "M5 5H19V19H5Z",

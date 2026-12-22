@@ -779,6 +779,10 @@ impl Render for Workspace {
             .text_sm()
             .track_focus(&self.focus)
             .on_mouse_move(cx.listener(|v, e: &gpui::MouseMoveEvent, window, cx| {
+                if v.terminal.resize_split(e) {
+                    cx.notify();
+                    return;
+                }
                 if v.terminal.resizing {
                     if e.pressed_button == Some(gpui::MouseButton::Left) {
                         let h = f32::from(window.viewport_size().height);
@@ -824,6 +828,7 @@ impl Render for Workspace {
             .on_mouse_up(
                 gpui::MouseButton::Left,
                 cx.listener(|v, _, w, cx| {
+                    v.terminal.stop_split_drag();
                     if v.terminal.resizing && v.terminal.height == 0. {
                         v.terminal.height = 245.;
                         v.toggle_terminal(w, cx)

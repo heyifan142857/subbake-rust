@@ -94,7 +94,25 @@ file's parent or the launch directory. Hiding the terminal preserves the
 running session, its working directory and scrollback. Drag the upper
 edge to resize. Click inside to focus, use Ctrl+Shift+C to copy the visible
 screen and Ctrl+Shift+V to paste. Ctrl+C interrupts a foreground command.
-The trash button ends the session. Enter restarts an exited shell.
+The trash button ends only the focused shell. Enter restarts an exited shell.
+The dock follows the Studio theme, including the standard 16 ANSI colors.
+Applications can still set explicit extended palette or RGB colors.
+
+Each terminal tab keeps its own panes and split direction. Use **+** for a
+new tab and the split icon for another shell in the same tab. Once split,
+the adjacent layout icon switches between side-by-side and stacked panes.
+Drag a divider to resize its neighbors. The orange line marks keyboard focus.
+
+| Shortcut with terminal focus | Action |
+| --- | --- |
+| Ctrl+Shift+T | New tab |
+| Ctrl+Shift+D | Split the focused pane |
+| Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab |
+| Alt+Arrow | Move focus between panes |
+| Ctrl+Shift+W | Close the focused pane |
+
+Closing the last pane removes its tab. Closing the last tab hides the dock.
+Hiding the dock with Ctrl + grave accent keeps every shell alive.
 
 **Settings → Terminal** lists detected shells and lets you select an
 executable. Changes apply on the next launch of a shell. The terminal

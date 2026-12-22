@@ -1,4 +1,4 @@
-//! One local, user-operated shell. No Agent or translation code can send input.
+//! One independent local shell per terminal pane. No Agent or translation code can send input.
 use async_channel::{Receiver, Sender};
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 use std::{
