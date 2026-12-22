@@ -59,6 +59,7 @@ pub struct Workspace {
     prefs: crate::preferences::Preferences,
     palette: Option<launcher::Palette>,
     active: Option<Active>,
+    details_opened: Option<std::time::Instant>,
     next_id: u64,
     picking: bool,
     closing: bool,
@@ -113,6 +114,7 @@ impl Workspace {
                 prefs,
                 palette: None,
                 active: None,
+                details_opened: None,
                 next_id: 0,
                 picking: false,
                 closing: false,
@@ -221,6 +223,9 @@ impl Workspace {
                 return;
             }
         };
+        if !episode {
+            self.close_details(cx);
+        }
         self.active = Some(active);
         cx.spawn(async move |this, cx| {
             loop {
@@ -232,8 +237,20 @@ impl Workspace {
                     };
                     cx.notify();
                     if let Some(Update::Progress(p)) = update {
+                        if episode && let Some(s) = &mut view.series {
+                            let stats = active.details();
+                            if let Some(left) = stats.remaining {
+                                s.snapshot.queue.timing.project(stats.elapsed, left);
+                            }
+                        }
                         active.progress = Some(p);
                         return;
+                    }
+                    if let Some(Update::Finished(Ok(Outcome::Episode(job)))) = &update
+                        && job.translation.outcome.output_path.is_some()
+                        && let Some(s) = &mut view.series
+                    {
+                        s.snapshot.queue.timing.complete(active.details().elapsed);
                     }
                     let suggesting = active.suggesting;
                     view.active = None;
@@ -259,6 +276,9 @@ impl Workspace {
                     }
                     if episode {
                         view.end_job(cx);
+                    }
+                    if !episode || (view.active.is_none() && !view.queue_waiting()) {
+                        view.close_details(cx);
                     }
                     if view.closing && view.chat.cancel.is_none() {
                         cx.quit();
@@ -482,6 +502,9 @@ impl Workspace {
                         }
                     })),
             );
+        }
+        if self.queue_waiting() && s.pending.is_none() {
+            bar = bar.child(self.paused_queue_trigger(cx));
         }
         if let Some(pending) = &s.pending {
             let path = pending

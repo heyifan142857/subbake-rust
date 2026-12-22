@@ -590,11 +590,7 @@ impl Workspace {
                         .flex_1()
                         .on_click(cx.listener(move |v, _, _, cx| {
                             if matches!(action, "Pause" | "Resume") {
-                                if let Some(s) = &mut v.series {
-                                    s.snapshot.queue.enabled = action == "Resume";
-                                    v.pump(cx);
-                                    cx.notify()
-                                }
+                                v.set_queue_enabled(action == "Resume", cx);
                             } else {
                                 v.enqueue(action, cx)
                             }
@@ -609,26 +605,45 @@ impl Workspace {
         panel.child(
             button(t, "stop-all", "Cancel queue", true)
                 .text_color(t.danger)
-                .on_click(cx.listener(|v, _, _, cx| {
-                    if let Some(s) = &mut v.series {
-                        let a = &mut s.snapshot;
-                        a.queue.enabled = false;
-                        for e in &mut a.episodes {
-                            if a.queue.pending.contains(&e.id) {
-                                e.state = JobState::Cancelled;
-                            }
-                        }
-                        a.queue.pending.clear();
-                        if a.queue.running.is_some()
-                            && let Some(job) = &mut v.active
-                        {
-                            job.cancel()
-                        }
-                        v.persist();
-                        cx.notify()
-                    }
-                })),
+                .on_click(cx.listener(|v, _, _, cx| v.cancel_queue(cx))),
         )
+    }
+    pub(super) fn set_queue_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if enabled
+            && !self.idle()
+            && !self
+                .series
+                .as_ref()
+                .is_some_and(|s| s.snapshot.queue.running.is_some())
+        {
+            return;
+        }
+        let Some(s) = &mut self.series else { return };
+        s.snapshot.queue.enabled = enabled;
+        self.persist();
+        if enabled {
+            self.pump(cx);
+        }
+        cx.notify();
+    }
+    pub(super) fn cancel_queue(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = &mut self.series else { return };
+        let a = &mut s.snapshot;
+        a.queue.enabled = false;
+        for e in &mut a.episodes {
+            if a.queue.pending.contains(&e.id) {
+                e.state = JobState::Cancelled;
+            }
+        }
+        a.queue.pending.clear();
+        if a.queue.running.is_some()
+            && let Some(job) = &mut self.active
+        {
+            job.cancel();
+        }
+        self.close_details(cx);
+        self.persist();
+        cx.notify();
     }
 }
 impl Workspace {

@@ -109,33 +109,22 @@ fn clock(d: Duration) -> String {
 
 impl Workspace {
     pub(super) fn close_details(&mut self, cx: &mut Context<Self>) -> bool {
-        let open = self
-            .active
-            .as_mut()
-            .and_then(|a| a.details_opened.take())
-            .is_some();
+        let open = self.details_opened.take().is_some();
         if open {
             cx.notify();
         }
         open
     }
 
-    fn open_details(&mut self, id: u64, cx: &mut Context<Self>) {
-        let Some(a) = self.active.as_mut().filter(|a| a.id == id) else {
-            return;
-        };
+    fn open_details(&mut self, cx: &mut Context<Self>) {
         let opened = std::time::Instant::now();
-        a.details_opened = Some(opened);
+        self.details_opened = Some(opened);
         cx.notify();
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
                 let keep = this.update(cx, |view, cx| {
-                    if view
-                        .active
-                        .as_ref()
-                        .is_some_and(|a| a.id == id && a.details_opened == Some(opened))
-                    {
+                    if view.details_opened == Some(opened) {
                         cx.notify();
                         true
                     } else {
@@ -156,11 +145,9 @@ impl Workspace {
         window: &mut Window,
         cx: &Context<Self>,
     ) -> Option<impl IntoElement> {
-        let a = self.active.as_ref()?;
-        let opened = a.details_opened?;
-        let id = a.id;
+        let opened = self.details_opened?;
         let t = self.theme;
-        let stats = a.details();
+
         let phase = if self.prefs.motion {
             (opened.elapsed().as_secs_f32() / 0.16).min(1.)
         } else {
@@ -170,6 +157,112 @@ impl Workspace {
             window.request_animation_frame();
         }
         let reveal = 1. - (1. - phase).powi(3);
+        let left = if width > 430. { 48. } else { 8. };
+        let panel = column()
+            .id("task-details")
+            .absolute()
+            .occlude()
+            .left(px(left))
+            .bottom(px(BAR_HEIGHT + 6. - (1. - reveal) * 10.))
+            .opacity(reveal)
+            .w(px(368_f32.min((width - left - 8.).max(0.))))
+            .max_h((window.viewport_size().height - px(48.)).max(px(0.)))
+            .overflow_y_scroll()
+            .p_3()
+            .gap_3()
+            .bg(t.panel)
+            .text_sm()
+            .text_color(t.text)
+            .border_1()
+            .border_color(t.line)
+            .rounded_lg()
+            .shadow_lg()
+            .on_mouse_down_out(cx.listener(|v, _, _, cx| {
+                v.close_details(cx);
+            }));
+        let queue = self
+            .series
+            .as_ref()
+            .map(|s| &s.snapshot.queue)
+            .filter(|q| q.running.is_some() || self.queue_waiting());
+        let controls =
+            queue.map(|q| {
+                let pending = q.pending.len();
+                let current = self.active.as_ref().map(|a| {
+                    let d = a.details();
+                    (d.elapsed, d.remaining)
+                });
+                let eta = q
+                    .timing
+                    .remaining(pending, current)
+                    .map(clock)
+                    .unwrap_or_else(|| "—".into());
+                let enabled = q.enabled;
+                let state = if enabled {
+                    "Running"
+                } else if q.running.is_some() {
+                    "Pausing after this"
+                } else {
+                    "Paused"
+                };
+                column()
+                    .flex_none()
+                    .gap_2()
+                    .child(
+                        row()
+                            .gap_2()
+                            .child(div().font_weight(FontWeight::SEMIBOLD).child(state))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(t.muted)
+                                    .child(format!("{pending} queued")),
+                            )
+                            .child(div().flex_1())
+                            .child(
+                                div()
+                                    .text_color(t.accent)
+                                    .child(format!("Queue ETA  {eta}")),
+                            ),
+                    )
+                    .child(
+                        row()
+                            .gap_2()
+                            .child(
+                                button(
+                                    t,
+                                    "queue-pause",
+                                    if enabled {
+                                        "Pause queue"
+                                    } else {
+                                        "Resume queue"
+                                    },
+                                    pending > 0,
+                                )
+                                .when(pending > 0, |b| {
+                                    b.on_click(cx.listener(move |v, _, _, cx| {
+                                        v.set_queue_enabled(!enabled, cx)
+                                    }))
+                                })
+                                .flex_1()
+                                .h(px(29.))
+                                .text_xs(),
+                            )
+                            .child(
+                                button(t, "queue-cancel", "Cancel queue", true)
+                                    .flex_1()
+                                    .h(px(29.))
+                                    .text_xs()
+                                    .text_color(t.danger)
+                                    .on_click(cx.listener(|v, _, _, cx| v.cancel_queue(cx))),
+                            ),
+                    )
+            });
+        let Some(a) = &self.active else {
+            return Some(panel.child(controls?));
+        };
+        let id = a.id;
+        let stats = a.details();
         let stage = if a.cancelling {
             "Cancelling…"
         } else {
@@ -204,7 +297,7 @@ impl Workspace {
             .remaining
             .filter(|_| !a.cancelling)
             .map_or_else(|| "—".into(), clock);
-        let left = if width > 430. { 48. } else { 8. };
+
         let cancel = if a.cancelling {
             "Cancelling…"
         } else if self
@@ -217,26 +310,7 @@ impl Workspace {
             "Cancel task"
         };
         Some(
-            column()
-                .id("task-details")
-                .absolute()
-                .occlude()
-                .left(px(left))
-                .bottom(px(BAR_HEIGHT + 6. - (1. - reveal) * 10.))
-                .opacity(reveal)
-                .w(px(368_f32.min((width - left - 8.).max(0.))))
-                .p_3()
-                .gap_3()
-                .bg(t.panel)
-                .text_sm()
-                .text_color(t.text)
-                .border_1()
-                .border_color(t.line)
-                .rounded_lg()
-                .shadow_lg()
-                .on_mouse_down_out(cx.listener(|v, _, _, cx| {
-                    v.close_details(cx);
-                }))
+            panel
                 .child(
                     row()
                         .gap_2()
@@ -310,10 +384,38 @@ impl Workspace {
                                     }
                                 })),
                         ),
-                ),
+                )
+                .when_some(controls, |d, c| {
+                    d.child(div().h(px(1.)).bg(t.line)).child(c)
+                }),
         )
     }
 
+    pub(super) fn queue_waiting(&self) -> bool {
+        self.active.is_none()
+            && self
+                .series
+                .as_ref()
+                .is_some_and(|s| !s.snapshot.queue.pending.is_empty())
+    }
+    pub(super) fn paused_queue_trigger(&self, cx: &Context<Self>) -> impl IntoElement {
+        let open = self.details_opened.is_some();
+        button(self.theme, "paused-queue", "Queue paused", true)
+            .h(px(25.))
+            .text_xs()
+            .text_color(self.theme.accent)
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(move |v, _, _, cx| {
+                    if open {
+                        v.close_details(cx);
+                    } else {
+                        v.open_details(cx);
+                    }
+                    cx.stop_propagation();
+                }),
+            )
+    }
     pub(super) fn show_queue(&mut self, cx: &mut Context<Self>) {
         if let Some(s) = &mut self.series {
             s.snapshot.collapsed = false;
@@ -432,8 +534,7 @@ impl Workspace {
             .or_else(|| p.map(|e| e.stage.replace('_', " ")))
             .unwrap_or_else(|| "Preheating…".into());
         let wide = width >= if series.is_some() { 950. } else { 750. };
-        let was_open = active.details_opened.is_some();
-        let task_id = active.id;
+        let was_open = self.details_opened.is_some();
         let trigger = row()
             .id("task-meter")
             .cursor_pointer()
@@ -447,7 +548,7 @@ impl Workspace {
                     if was_open {
                         v.close_details(cx);
                     } else {
-                        v.open_details(task_id, cx);
+                        v.open_details(cx);
                     }
                     cx.stop_propagation();
                 }),

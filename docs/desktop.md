@@ -140,6 +140,19 @@ A dash means there is no estimate yet or the phase has finished. Retries
 count provider request retries and pipeline recovery attempts in this run,
 including batch corrections. The count resets for each episode.
 
+For series jobs, **Queue ETA** estimates processing time for the active
+episode plus all queued episodes across seasons. It uses the current
+projection until a job finishes, then the mean duration of episodes
+completed in this queue run. Estimates can vary with episode length,
+transcription and review. Pause time is excluded. Reopening the workspace
+restores the queue and starts a fresh timing sample.
+
+**Pause queue** lets the active episode finish and stops dispatch.
+Click **Queue paused** in the status bar to return to the controls.
+**Resume queue** continues the saved order. **Cancel queue** requests
+cancellation of the active episode and clears all pending jobs. Completed
+outputs stay in place.
+
 ### Proofread a translation
 
 Select a translated row and click **Edit** or press F2. The editor shows the
