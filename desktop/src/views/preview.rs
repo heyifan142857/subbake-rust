@@ -40,7 +40,7 @@ impl Workspace {
         };
         let source = &doc.input.document.segments;
         let qa = &doc.input.quality;
-        let result_qa = doc.result.as_ref().and_then(|r| r.outcome.quality.as_ref());
+        let result_qa = doc.output_quality();
         let count = qa.issues.len() + result_qa.map_or(0, |report| report.issues.len());
         let tab = |id, name: &'static str, kind, n: usize, active| {
             let color = if active { t.accent } else { t.muted };
@@ -162,7 +162,7 @@ impl Workspace {
                                 let (issue, origin) = if let Some(issue) = issues.get(index) {
                                     (issue, "Original")
                                 } else {
-                                    let report = doc.result.as_ref()?.outcome.quality.as_ref()?;
+                                    let report = doc.output_quality()?;
                                     (report.issues.get(index - issues.len())?, "Translation")
                                 };
                                 let id = issue.segment_id.clone();
@@ -399,6 +399,13 @@ impl Workspace {
                                 .when_some(right, |d, text| {
                                     d.child(copy("copy-target", "translation", text))
                                 })
+                                .when(doc.pair().is_some(), |r| {
+                                    r.child(
+                                        primary(t, "edit-cue", "Edit", self.idle())
+                                            .h(px(27.))
+                                            .on_click(cx.listener(|v, _, w, cx| v.edit_cue(w, cx))),
+                                    )
+                                })
                                 .child(button(t, "close-detail", "Close", true).on_click(
                                     cx.listener(|v, _, _, cx| {
                                         v.selected = None;
@@ -425,7 +432,7 @@ impl Workspace {
     fn segment(&self, index: usize) -> Option<SegmentRow<'_>> {
         let doc = self.session.document.as_ref()?;
         let original = doc.input.document.segments.get(index)?;
-        let pair = doc.result.as_ref().and_then(|r| r.comparison.as_ref());
+        let pair = doc.pair();
         let left = pair
             .and_then(|p| {
                 p.source

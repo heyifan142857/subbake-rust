@@ -44,7 +44,48 @@ pub const MODES: [(TranslationMode, &str); 3] = [
     (TranslationMode::Cinema, "Cinema"),
 ];
 
+#[derive(Clone, Copy, PartialEq)]
+pub enum EditKind {
+    Change,
+    Undo,
+    Redo,
+}
+
+#[derive(Clone)]
+pub struct Change {
+    pub index: usize,
+    pub before: String,
+    pub after: String,
+}
+
+#[derive(Default)]
+pub struct History {
+    pub undo: Vec<Change>,
+    pub redo: Vec<Change>,
+}
+
+impl History {
+    pub fn record(&mut self, kind: EditKind, change: Change) {
+        match kind {
+            EditKind::Change => {
+                self.redo.clear();
+                self.undo.push(change);
+            }
+            EditKind::Undo => {
+                self.undo.pop();
+                self.redo.push(change);
+            }
+            EditKind::Redo => {
+                self.redo.pop();
+                self.undo.push(change);
+            }
+        }
+    }
+}
+
 pub struct Document {
+    pub restored: Option<subbake_app::translation::TranslationComparison>,
+    pub history: History,
     pub input: SubtitleInspection,
     pub saved: Option<SubtitleInspection>,
     pub flagged: std::collections::HashSet<String>,
@@ -53,6 +94,58 @@ pub struct Document {
 }
 
 impl Document {
+    pub fn pair(&self) -> Option<&subbake_app::translation::TranslationComparison> {
+        self.result
+            .as_ref()
+            .and_then(|r| r.comparison.as_ref())
+            .or(self.restored.as_ref())
+    }
+    pub fn output_path(&self) -> Option<&std::path::Path> {
+        self.result
+            .as_ref()
+            .and_then(|r| r.outcome.output_path.as_deref())
+            .or_else(|| self.saved.as_ref().map(|s| s.document.path.as_path()))
+    }
+    pub fn output_quality(&self) -> Option<&subbake_app::inspection::QualityReport> {
+        self.result
+            .as_ref()
+            .and_then(|r| r.outcome.quality.as_ref())
+            .or_else(|| self.saved.as_ref().map(|s| &s.quality))
+    }
+    pub fn refresh_flags(&mut self) {
+        self.flagged = self
+            .input
+            .quality
+            .issues
+            .iter()
+            .chain(self.output_quality().into_iter().flat_map(|q| &q.issues))
+            .map(|issue| issue.segment_id.clone())
+            .collect();
+    }
+    pub fn translated(&mut self, result: TranslationResult) {
+        if result.comparison.is_some() {
+            self.history = History::default();
+            self.restored = None;
+            self.saved = None;
+            self.result = Some(result);
+            self.refresh_flags();
+        }
+    }
+    pub fn load_output(&mut self, path: &std::path::Path, require_match: bool) -> AppResult<()> {
+        let mut saved = subbake_app::inspection::inspect_subtitle(path)?;
+        let pair = subbake_app::proofreading::load_sidecar(&self.input.document, path);
+        if require_match && pair.is_err() {
+            return Ok(());
+        }
+        self.restored = pair.ok();
+        if let Some(pair) = &self.restored {
+            saved.document.segments.clone_from(&pair.translated);
+            saved.quality = subbake_app::proofreading::quality(&saved.document, pair);
+        }
+        self.saved = Some(saved);
+        self.refresh_flags();
+        Ok(())
+    }
     pub fn suggested(&self, settings: &ResolvedSettings) -> AppResult<PathBuf> {
         default_translation_output_path(
             &self.input.document.path,

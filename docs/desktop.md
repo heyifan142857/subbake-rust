@@ -119,8 +119,32 @@ Only run commands you trust. No command is sent on opening a directory.
    `episode.translated.srt` or `episode.bilingual.srt`. Keep the expected
    extension when choosing a destination. Replacing a file requires
    confirmation. The input cannot be the destination. A dry run only plans work.
-5. Review the read-only comparison and output issues, then use **Show in folder**
+5. Review the comparison and output issues, then use **Show in folder**
    to locate the saved file.
+
+### Proofread a translation
+
+Select a translated row and click **Edit** or press F2. The editor shows the
+output filename and the original text above the editable translation.
+Keep formatting tags intact. Each change saves after 1.2 seconds of inactivity
+and refreshes quality checks. Ctrl+S saves immediately, Ctrl+Enter saves and
+closes, and Escape discards the unsaved draft. Ctrl+Z first discards a pending
+draft, then undoes saved edits in this tab. Ctrl+Shift+Z or Ctrl+Y redoes
+saved edits. History lasts for the current document session.
+
+**Retranslate** sends just the selected source cue to the current translation
+backend and may incur a charge. Check the displayed language pair and model
+first. Escape cancels a pending request. Compare the result and click **Use
+suggestion** to save it or **Dismiss** to keep your translation. Proofreading
+does not update translation memory or pipeline checkpoints. Running a full
+translation again can replace manual edits if you confirm an overwrite.
+
+To resume, open the original subtitle. Studio checks the default sibling
+`.translated` and then `.bilingual` outputs. A saved comparison is editable
+only when timing and IDs match and Studio can reproduce the file exactly.
+Custom output paths are not rediscovered in single-file mode. If the source
+or output changes on disk, copy any draft you want to keep and reopen the
+original before trying again.
 
 ### Find and copy subtitles
 
@@ -150,7 +174,7 @@ through tabs. Ctrl+W, middle-click or the close icon closes a tab. Tabs
 keep separate subtitle scroll positions, selections and issue views for the
 current session. Closing a tab leaves queued jobs alone. Opening a different
 workspace starts a new set of tabs. Standalone files can also share a tab
-strip. The subtitle comparison remains read-only.
+strip.
 
 Opening a folder does not probe media. Selecting a media
 file prompts before inspecting tracks. Choose **Check tracks** to run

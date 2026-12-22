@@ -99,6 +99,31 @@ pub(crate) fn write_file_with_policy(
     new_file_permissions: Option<fs::Permissions>,
     overwrite: bool,
 ) -> AdapterResult<()> {
+    write_checked(output_path, bytes, new_file_permissions, overwrite, None)
+}
+
+/// Compare the reviewed version while holding the same lock as all other writers.
+pub fn replace_reviewed_output(
+    output_path: &Path,
+    expected: &str,
+    replacement: &str,
+) -> AdapterResult<()> {
+    write_checked(
+        output_path,
+        replacement.as_bytes(),
+        None,
+        true,
+        Some(expected.as_bytes()),
+    )
+}
+
+fn write_checked(
+    output_path: &Path,
+    bytes: &[u8],
+    new_file_permissions: Option<fs::Permissions>,
+    overwrite: bool,
+    expected: Option<&[u8]>,
+) -> AdapterResult<()> {
     let parent = output_path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -151,6 +176,15 @@ pub(crate) fn write_file_with_policy(
                     source,
                 )
             })?;
+        }
+        if let Some(expected) = expected
+            && (output_path.is_symlink()
+                || !output_path.is_file()
+                || fs::read(output_path)? != expected)
+        {
+            return Err(AdapterError::invalid_input(
+                "Output changed on disk. Reopen the file before editing.",
+            ));
         }
         Ok(())
     })();

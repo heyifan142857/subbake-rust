@@ -281,8 +281,10 @@ pub fn translate_subtitle_cancellable_with_progress_and_quality(
 }
 
 /// The exact aligned segments used for rendering, before bilingual formatting.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TranslationComparison {
+    pub render: RenderOptions,
+    pub policy: QualityPolicy,
     pub source: Vec<subbake_core::SubtitleSegment>,
     pub translated: Vec<subbake_core::SubtitleSegment>,
 }
@@ -523,6 +525,8 @@ fn run_subtitle(
             source_ocr,
         },
         Some(TranslationComparison {
+            render: render_options,
+            policy: quality_policy(&request.settings),
             source: run.source_segments,
             translated: run.translated_segments,
         }),

@@ -116,6 +116,9 @@ impl Input {
     pub fn focus(&self, w: &mut Window, cx: &mut App) {
         self.focus.focus(w, cx);
     }
+    pub fn composing(&self) -> bool {
+        self.marked.is_some()
+    }
     pub fn focused(&self, w: &Window) -> bool {
         self.focus.is_focused(w)
     }

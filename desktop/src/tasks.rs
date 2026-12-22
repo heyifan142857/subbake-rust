@@ -18,6 +18,12 @@ pub struct MediaInput {
     pub episode: Option<(String, PathBuf)>,
 }
 pub enum Command {
+    Revise(
+        Box<subbake_app::proofreading::Revision>,
+        crate::state::EditKind,
+        crate::state::Change,
+    ),
+    Suggest(Box<subbake_app::proofreading::Suggestion>),
     Probe(MediaInput),
     Models(ModelAction, String),
     Directory(Option<PathBuf>, bool),
@@ -36,6 +42,12 @@ pub enum Command {
 }
 
 pub enum Outcome {
+    Revised(
+        crate::state::EditKind,
+        crate::state::Change,
+        subbake_app::inspection::QualityReport,
+    ),
+    Suggested(String),
     Models(Vec<ModelInstallState>),
     Tracks(MediaInput, Vec<EpisodeSource>),
     Imported(Box<Document>, bool, MediaInput, EpisodeSource),
@@ -52,6 +64,8 @@ pub enum Outcome {
 impl Command {
     fn label(&self) -> &'static str {
         match self {
+            Self::Revise(..) => "Saving translation",
+            Self::Suggest(_) => "Retranslating subtitle",
             Self::Directory(..) => "Checking model directory",
             Self::Models(action, _) => match action {
                 ModelAction::Install => "Installing model",
@@ -75,6 +89,16 @@ impl Command {
     pub fn execute(self, cx: &TaskContext) -> AppResult<Outcome> {
         cx.cancellation.check()?;
         match self {
+            Self::Revise(edit, kind, change) => Ok(Outcome::Revised(
+                kind,
+                change,
+                subbake_app::proofreading::save(*edit, cx)?,
+            )),
+            Self::Suggest(req) => Ok(Outcome::Suggested(subbake_app::proofreading::suggest(
+                req.source,
+                req.settings,
+                cx,
+            )?)),
             Self::Directory(path, external) => Ok(Outcome::Models(
                 subbake_app::models::choose_directory(path, external, cx)?,
             )),
@@ -141,6 +165,8 @@ impl Command {
                         .collect(),
                     input,
                     destination: None,
+                    restored: None,
+                    history: Default::default(),
                     saved: None,
                     result: None,
                 })))
@@ -192,6 +218,7 @@ pub struct Active {
     token: CancellationToken,
     pub cancelling: bool,
     pub translation: bool,
+    pub suggesting: bool,
     pub progress: Option<ProgressEvent>,
 }
 
@@ -199,6 +226,7 @@ impl Active {
     pub fn start(id: u64, command: Command) -> std::io::Result<(Self, Receiver<Update>)> {
         let token = CancellationToken::default();
         let label = command.label();
+        let suggesting = matches!(command, Command::Suggest(_));
         let translation = matches!(command, Command::Episode(_) | Command::Translate(_));
         let (tx, rx) = async_channel::bounded(1);
         // Capture the guard before dispatch so immediate cancellation is observed.
@@ -209,13 +237,31 @@ impl Active {
         std::thread::Builder::new()
             .name(format!("subbake-{id}"))
             .spawn(move || {
-                let result = command.execute(&context);
+                let mut result = command.execute(&context);
+                if let Ok(Outcome::Opened(doc)) = &mut result {
+                    for bilingual in [false, true] {
+                        if let Ok(path) = subbake_app::translation::default_translation_output_path(
+                            &doc.input.document.path,
+                            None,
+                            bilingual,
+                            None,
+                            false,
+                        ) && path.is_file()
+                            && !path.is_symlink()
+                            && doc.load_output(&path, true).is_ok()
+                            && doc.restored.is_some()
+                        {
+                            break;
+                        }
+                    }
+                }
                 let _ = tx.force_send(Update::Finished(result));
             })?;
         Ok((
             Self {
                 id,
                 label,
+                suggesting,
                 token,
                 translation,
                 cancelling: false,

@@ -8,6 +8,7 @@ mod media;
 mod memory;
 mod models;
 mod preview;
+mod proof;
 mod report;
 mod series;
 mod tabs;
@@ -61,6 +62,7 @@ pub struct Workspace {
     picking: bool,
     closing: bool,
     startup: Option<PathBuf>,
+    proof: Option<proof::Editor>,
     find: Option<find::Find>,
     issues: bool,
     selected: Option<usize>,
@@ -114,6 +116,7 @@ impl Workspace {
                 picking: false,
                 closing: false,
                 startup: input,
+                proof: None,
                 find: None,
                 issues: false,
                 selected: None,
@@ -136,6 +139,11 @@ impl Workspace {
     }
 
     fn should_close(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.proof.is_some() && (self.active.is_some() || self.proof_dirty(cx)) {
+            self.session.error = Some("Finish or discard your edit before closing.".into());
+            cx.notify();
+            return false;
+        }
         let top = self.top_row();
         if let Some(s) = &mut self.series
             && let Some(id) = s.snapshot.current.clone()
@@ -226,6 +234,7 @@ impl Workspace {
                         active.progress = Some(p);
                         return;
                     }
+                    let suggesting = active.suggesting;
                     view.active = None;
 
                     match update {
@@ -243,6 +252,9 @@ impl Workspace {
                             view.session.error =
                                 Some("Worker stopped unexpectedly. Try again.".into())
                         }
+                    }
+                    if suggesting && view.proof_dirty(cx) {
+                        view.schedule_save(cx);
                     }
                     if episode {
                         view.end_job(cx);
@@ -276,6 +288,14 @@ impl Workspace {
         }
         let session = &mut self.session;
         match outcome {
+            Outcome::Revised(kind, change, quality) => {
+                self.finish_change(kind, change, quality, cx)
+            }
+            Outcome::Suggested(text) => {
+                if let Some(p) = &mut self.proof {
+                    p.suggestion = Some(text);
+                }
+            }
             Outcome::Models(models) => {
                 self.local.items = models;
                 session.message = Some("Model status updated".into());
@@ -350,15 +370,7 @@ impl Workspace {
                     ),
                 });
                 if let Some(document) = &mut session.document {
-                    document.flagged = document
-                        .input
-                        .quality
-                        .issues
-                        .iter()
-                        .chain(result.outcome.quality.iter().flat_map(|q| &q.issues))
-                        .map(|i| i.segment_id.clone())
-                        .collect();
-                    document.result = Some(*result);
+                    document.translated(*result);
                     self.issues = false;
                     self.refresh_find(true, cx);
                 }
@@ -872,6 +884,19 @@ impl Render for Workspace {
             )
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
                 let key = &event.keystroke;
+                if view.proof.is_some() {
+                    view.proof_key(key, window, cx);
+                    return;
+                }
+                if key.key == "f2"
+                    && view.palette.is_none()
+                    && view.editor.is_none()
+                    && !view.terminal.focus.is_focused(window)
+                {
+                    view.edit_cue(window, cx);
+                    cx.stop_propagation();
+                    return;
+                }
                 if view.media.is_some() {
                     if key.key == "escape" {
                         view.media = None;
@@ -952,7 +977,11 @@ impl Render for Workspace {
                 }
             }))
             .on_drop(cx.listener(|view, drop: &ExternalPaths, _, cx| {
-                if !view.idle() || view.editor.is_some() || view.palette.is_some() {
+                if !view.idle()
+                    || view.editor.is_some()
+                    || view.palette.is_some()
+                    || view.proof.is_some()
+                {
                     return;
                 }
                 if let [path] = drop.paths() {
@@ -1000,6 +1029,9 @@ impl Render for Workspace {
             .when(floating, chrome::borders)
             .when_some(self.media.as_ref(), |d, p| {
                 d.child(self.media_dialog(p, cx))
+            })
+            .when_some(self.proof.as_ref(), |d, p| {
+                d.child(self.proof_dialog(p, cx))
             })
             .when(self.palette.is_some(), |el| {
                 el.child(self.palette_panel(cx))

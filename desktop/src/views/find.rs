@@ -134,7 +134,7 @@ impl Workspace {
         } else {
             f.pattern = literal(&f.query, f.sensitive);
             if let Some(re) = &f.pattern {
-                let comparison = doc.result.as_ref().and_then(|r| r.comparison.as_ref());
+                let comparison = doc.pair();
                 let translations = comparison
                     .map(|p| &p.translated)
                     .or_else(|| doc.saved.as_ref().map(|s| &s.document.segments));

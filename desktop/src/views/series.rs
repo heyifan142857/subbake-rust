@@ -175,7 +175,7 @@ impl Workspace {
         let task = cx.background_executor().spawn(async move {
             let mut out = Command::Open(path).execute(&Default::default())?;
             if let (Outcome::Opened(doc), Some(p)) = (&mut out, saved) {
-                doc.saved = Some(subbake_app::inspection::inspect_subtitle(&p)?);
+                doc.load_output(&p, false)?;
             }
             Ok::<_, subbake_app::AppError>(out)
         });
@@ -302,12 +302,12 @@ impl Workspace {
         ep.original = path.strip_prefix(&s.root).ok().map(PathBuf::from);
         ep.state = JobState::Completed;
         if let Some(d) = self.tabs.background(&path) {
-            d.result = Some(result);
+            d.translated(result);
         } else if a.current == a.queue.running && self.tabs.active_path().is_some() {
             if ep.revision == 0
                 && let Some(d) = &mut self.session.document
             {
-                d.result = Some(result);
+                d.translated(result);
                 self.refresh_find(false, cx);
             } else {
                 self.preview_episode(cx)
