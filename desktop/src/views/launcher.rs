@@ -96,14 +96,7 @@ impl Workspace {
             Action::Commands => self.launch(false, w, cx),
             Action::Files => self.show_files(cx),
             Action::Browser => self.toggle_browser(cx),
-            Action::Queue => {
-                if let Some(s) = &mut self.series {
-                    s.snapshot.collapsed = false;
-                    self.files_view = false;
-                    self.queue_view = true;
-                    self.persist()
-                }
-            }
+            Action::Queue => self.show_queue(cx),
             Action::Quality => self.inspect_season(cx),
             Action::Options => self.toggle_options(cx),
             Action::Recent(path) => {

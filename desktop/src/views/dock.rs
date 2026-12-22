@@ -87,7 +87,7 @@ impl Terminal {
     }
 }
 impl Workspace {
-    pub(super) fn footer(&self, cx: &Context<Self>) -> Div {
+    pub(super) fn footer(&self, width: f32, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let mut bar = row()
             .w_full()
@@ -115,7 +115,7 @@ impl Workspace {
                 .child(browser)
                 .child(div().h(px(15.)).w(px(1.)).bg(t.line))
         }
-        bar = bar.child(self.status(cx));
+        bar = bar.child(self.status(width, cx));
         if self.editor.is_some() {
             return bar;
         }

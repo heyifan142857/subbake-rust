@@ -112,7 +112,10 @@ Only run commands you trust. No command is sent on opening a directory.
 3. Press the play button at the right of the subtitle toolbar or Ctrl+Enter.
    The adjacent arrow offers file, selection, season and unfinished episode
    scopes. During translation the play button becomes a stop button. The bottom bar shows
-   progress when available. Press Esc to request cancellation. Closing the
+   the current task's progress. The orange highlight moves within the reported
+   fill. A short moving bar without a percentage means the total is unknown.
+   Disable Motion to keep both indicators static.
+   Press Esc to request cancellation. Closing the
    window during a job waits for the worker to finish. Cancellation cannot
    retract requests already sent to a provider.
 4. The app writes results beside the input by default, for example
@@ -189,6 +192,12 @@ shows pending order, failed jobs and retry controls. Reopen the same folder
 and choose **Resume** after an interruption. The folder is locked for writing
 while open. State and preferences live in `.subbake`. Outputs go to
 `SubBake Output/Season NN`. Existing results are protected.
+During a queue run, click the season count or blocks in the bottom bar to
+open the queue. Blocks follow episode order within the running season.
+Orange means completed, pale amber marks the current episode, red means
+failed, and an outline means cancelled. Long seasons show the episodes
+around the running job. Narrow windows hide details as space runs out.
+
 Season jobs share the runtime glossary and translation memory. A local
 `.subbake/glossary/season-1.json` can override the season 1 glossary.
 

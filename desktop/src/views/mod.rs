@@ -8,6 +8,7 @@ mod media;
 mod memory;
 mod models;
 mod preview;
+mod progress;
 mod proof;
 mod report;
 mod series;
@@ -449,7 +450,7 @@ impl Workspace {
         .detach();
     }
 
-    fn status(&self, cx: &Context<Self>) -> Div {
+    fn status(&self, width: f32, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let s = &self.session;
         let mut bar = row()
@@ -461,63 +462,7 @@ impl Workspace {
             .text_color(t.muted)
             .text_xs();
         if let Some(active) = &self.active {
-            let label = if active.cancelling {
-                "Cancelling…"
-            } else {
-                active.label
-            };
-            let progress = active.progress.as_ref();
-            let counts = progress.and_then(|p| {
-                if let Some(detail) = &p.translation
-                    && detail.segments_total > 0
-                {
-                    return Some((
-                        detail.segments_completed,
-                        detail.segments_total,
-                        "subtitles".into(),
-                    ));
-                }
-                p.total
-                    .filter(|n| *n > 0)
-                    .map(|n| (p.current, n, format!("{:?}", p.unit).to_lowercase()))
-            });
-            let detail = counts
-                .as_ref()
-                .map(|(done, total, unit)| format!("{done} of {total} {unit}"))
-                .or_else(|| progress.map(|p| p.stage.replace('_', " ")))
-                .unwrap_or_else(|| "Preheating…".into());
-            bar = bar.child(
-                row()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_color(t.text)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(label),
-                    )
-                    .child(div().text_xs().child(detail)),
-            );
-            let ratio = counts.map(|(done, total, _)| (done as f32 / total as f32).min(1.));
-            bar = bar
-                .child(
-                    div().flex_1().h(px(7.)).rounded_full().bg(t.line).child(
-                        div()
-                            .h_full()
-                            .rounded_full()
-                            .bg(t.accent)
-                            .w(relative(ratio.unwrap_or(0.))),
-                    ),
-                )
-                .when_some(ratio, |bar, r| {
-                    bar.child(
-                        div()
-                            .text_color(t.accent)
-                            .child(format!("{:.0}%", r * 100.)),
-                    )
-                });
-            if let Some(s) = &self.series {
-                bar = bar.child(self.totals(s));
-            }
+            bar = bar.child(self.task_progress(active, width, cx));
             if active.translation
                 && s.document.is_some()
                 && self.report.is_none()
@@ -1022,7 +967,7 @@ impl Render for Workspace {
                         )
                     }),
             )
-            .child(self.footer(cx).rounded_bl(edge).rounded_br(edge))
+            .child(self.footer(width, cx).rounded_bl(edge).rounded_br(edge))
             .when_some(self.app_menu, |d, state| {
                 d.child(self.menu_popup(state, window, cx))
             })
