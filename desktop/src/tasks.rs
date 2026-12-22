@@ -2,7 +2,8 @@
 use crate::state::{Configuration, Document};
 use async_channel::{Receiver, Sender};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use subbake_app::models::{ModelAction, ModelInstallState};
 use subbake_app::{
     AppError, AppResult, CancellationToken, ProgressEvent, ProgressSink, QualityGate, TaskContext,
@@ -212,7 +213,62 @@ impl Command {
     }
 }
 
+#[derive(Default, Clone, Copy)]
+struct Metrics {
+    translation_start: Option<Instant>,
+    translation_end: Option<Instant>,
+    fresh: u64,
+    remaining: u64,
+    retries: u64,
+}
+
+pub struct TaskDetails {
+    pub speed: Option<f64>,
+    pub remaining: Option<Duration>,
+    pub elapsed: Duration,
+    pub retries: u64,
+}
+
+impl Metrics {
+    fn observe(&mut self, event: &ProgressEvent, now: Instant) {
+        if let Some(lines) = &event.translation {
+            self.translation_start.get_or_insert(now);
+            self.fresh = lines.segments_completed.saturating_sub(event.resumed);
+            self.remaining = lines
+                .segments_total
+                .saturating_sub(lines.segments_completed);
+            if self.remaining == 0 {
+                self.translation_end = Some(now);
+            }
+        }
+    }
+    fn details(&self, started: Instant, now: Instant) -> TaskDetails {
+        let elapsed = now.saturating_duration_since(started);
+        let speed = self.translation_start.and_then(|first| {
+            let seconds = self
+                .translation_end
+                .unwrap_or(now)
+                .saturating_duration_since(first)
+                .as_secs_f64();
+            (self.fresh > 0 && seconds >= 0.5).then(|| self.fresh as f64 * 60. / seconds)
+        });
+        let remaining = speed.filter(|_| self.remaining > 0).and_then(|rate| {
+            Duration::try_from_secs_f64((self.remaining as f64 * 60. / rate).ceil()).ok()
+        });
+        TaskDetails {
+            speed,
+            remaining,
+            elapsed,
+            retries: self.retries,
+        }
+    }
+}
+
 pub struct Active {
+    started: Instant,
+    metrics: Arc<Mutex<Metrics>>,
+    pub subject: Option<String>,
+    pub details_opened: Option<Instant>,
     pub id: u64,
     pub label: &'static str,
     token: CancellationToken,
@@ -224,6 +280,16 @@ pub struct Active {
 
 impl Active {
     pub fn start(id: u64, command: Command) -> std::io::Result<(Self, Receiver<Update>)> {
+        let started = Instant::now();
+        let subject = match &command {
+            Command::Episode(job) => Some(job.episode.id.clone()),
+            Command::Translate(req) => req
+                .input_path
+                .file_name()
+                .map(|s| s.to_string_lossy().into_owned()),
+            _ => None,
+        };
+        let metrics = Arc::new(Mutex::new(Metrics::default()));
         let token = CancellationToken::default();
         let label = command.label();
         let suggesting = matches!(command, Command::Suggest(_));
@@ -232,7 +298,10 @@ impl Active {
         // Capture the guard before dispatch so immediate cancellation is observed.
         let context = TaskContext {
             cancellation: token.guard(),
-            progress: Arc::new(Progress(tx.clone())),
+            progress: Arc::new(Progress {
+                tx: tx.clone(),
+                metrics: metrics.clone(),
+            }),
         };
         std::thread::Builder::new()
             .name(format!("subbake-{id}"))
@@ -260,6 +329,10 @@ impl Active {
         Ok((
             Self {
                 id,
+                started,
+                metrics,
+                subject,
+                details_opened: None,
                 label,
                 suggesting,
                 token,
@@ -271,6 +344,12 @@ impl Active {
         ))
     }
 
+    pub fn details(&self) -> TaskDetails {
+        self.metrics
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .details(self.started, Instant::now())
+    }
     pub fn cancel(&mut self) {
         self.cancelling = true;
         self.token.cancel();
@@ -288,10 +367,24 @@ pub enum Update {
     Finished(AppResult<Outcome>),
 }
 
-struct Progress(Sender<Update>);
+struct Progress {
+    tx: Sender<Update>,
+    metrics: Arc<Mutex<Metrics>>,
+}
 impl ProgressSink for Progress {
     fn emit(&self, event: ProgressEvent) {
-        let _ = self.0.force_send(Update::Progress(event));
+        // Capture timing before the bounded channel coalesces progress events.
+        self.metrics
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .observe(&event, Instant::now());
+        let _ = self.tx.force_send(Update::Progress(event));
+    }
+    fn retry(&self) {
+        self.metrics
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retries += 1;
     }
 }
 
@@ -328,6 +421,63 @@ mod tests {
     use std::fs;
     use subbake_app::translation::RuntimeReusePolicy;
 
+    #[test]
+    fn task_metrics_exclude_resumed_work_and_freeze_after_translation() {
+        let t = Instant::now();
+        let mut stats = Metrics::default();
+        let mut e = ProgressEvent::running(
+            subbake_app::TaskKind::Translation,
+            "TRANSLATE",
+            50,
+            Some(100),
+            subbake_app::ProgressUnit::Lines,
+        );
+        e.resumed = 50;
+        let lines = e.translation.get_or_insert_default();
+        lines.segments_completed = 50;
+        lines.segments_total = 100;
+        stats.observe(&e, t + Duration::from_secs(10));
+        let initial = stats.details(t, t + Duration::from_secs(12));
+        assert!(initial.speed.is_none() && initial.remaining.is_none());
+        e.translation
+            .as_mut()
+            .expect("translation progress")
+            .segments_completed = 70;
+        stats.observe(&e, t + Duration::from_secs(30));
+        let details = stats.details(t, t + Duration::from_secs(30));
+        assert_eq!(details.speed, Some(60.));
+        assert_eq!(details.elapsed, Duration::from_secs(30));
+        assert_eq!(details.remaining, Some(Duration::from_secs(30)));
+        e.translation
+            .as_mut()
+            .expect("translation progress")
+            .segments_completed = 100;
+        stats.observe(&e, t + Duration::from_secs(60));
+        let reviewed = stats.details(t, t + Duration::from_secs(90));
+        assert_eq!(reviewed.speed, Some(60.));
+        assert!(reviewed.remaining.is_none());
+    }
+    #[test]
+    fn retries_survive_coalescing_and_do_not_include_checkpoint_usage() {
+        let (tx, _rx) = async_channel::bounded(1);
+        let sink = Progress {
+            tx,
+            metrics: Default::default(),
+        };
+        let mut e = ProgressEvent::running(
+            subbake_app::TaskKind::Translation,
+            "TRANSLATE",
+            0,
+            None,
+            subbake_app::ProgressUnit::Lines,
+        );
+        e.usage.retries = 8;
+        sink.emit(e.clone());
+        sink.retry();
+        sink.retry();
+        sink.emit(e);
+        assert_eq!(sink.metrics.lock().expect("metrics").retries, 2);
+    }
     #[test]
     fn worker_delivers_the_latest_progress_then_a_definitive_result() {
         let temp = tempfile::tempdir().expect("temp");

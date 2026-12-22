@@ -27,7 +27,7 @@ use crate::fs::{
     default_output_path_with_language, is_supported_subtitle_path, read_document,
     stable_runtime_input_path, write_file_atomically, write_file_with_policy,
 };
-use crate::providers::build_backend;
+use crate::providers::{BackendConfig, build_backend_with_progress};
 use crate::runtime_store::FileRuntimeStore;
 use crate::settings::ResolvedSettings;
 
@@ -392,6 +392,9 @@ fn run_subtitle(
         .as_ref()
         .and_then(|identity| identity.ocr_source.clone());
     let ocr_source = options.ocr_source.clone();
+    let build_backend = |config: &BackendConfig| {
+        build_backend_with_progress(config, config.timeout_seconds, Some(progress.clone()))
+    };
     let backend = build_backend(&request.settings.backend_config())?;
     let needs_ocr_reviewer = ocr_source.is_some()
         && request

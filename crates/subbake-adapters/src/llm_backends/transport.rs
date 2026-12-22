@@ -23,6 +23,7 @@ pub(super) async fn send_json<F>(
     display_name: &str,
     cancellation: &CancellationGuard,
     native_tools: bool,
+    progress: Option<&dyn subbake_core::ProgressSink>,
 ) -> Result<Value, LlmCallError>
 where
     F: Fn() -> RequestBuilder,
@@ -30,6 +31,11 @@ where
     let mut attempt = 0;
     loop {
         cancellation.check().map_err(LlmCallError::from)?;
+        if attempt > 0
+            && let Some(sink) = progress
+        {
+            sink.retry();
+        }
         let response = await_http(request().send(), cancellation, "provider request failed").await;
         let result = match response {
             Ok(response) => {

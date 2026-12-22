@@ -98,7 +98,222 @@ fn visible_range(len: usize, index: usize, limit: usize) -> std::ops::Range<usiz
     start..len.min(start + limit)
 }
 
+fn clock(d: Duration) -> String {
+    let s = d.as_secs();
+    if s >= 3600 {
+        format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+    } else {
+        format!("{:02}:{:02}", s / 60, s % 60)
+    }
+}
+
 impl Workspace {
+    pub(super) fn close_details(&mut self, cx: &mut Context<Self>) -> bool {
+        let open = self
+            .active
+            .as_mut()
+            .and_then(|a| a.details_opened.take())
+            .is_some();
+        if open {
+            cx.notify();
+        }
+        open
+    }
+
+    fn open_details(&mut self, id: u64, cx: &mut Context<Self>) {
+        let Some(a) = self.active.as_mut().filter(|a| a.id == id) else {
+            return;
+        };
+        let opened = std::time::Instant::now();
+        a.details_opened = Some(opened);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let keep = this.update(cx, |view, cx| {
+                    if view
+                        .active
+                        .as_ref()
+                        .is_some_and(|a| a.id == id && a.details_opened == Some(opened))
+                    {
+                        cx.notify();
+                        true
+                    } else {
+                        false
+                    }
+                });
+                if !matches!(keep, Ok(true)) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub(super) fn details_panel(
+        &self,
+        width: f32,
+        window: &mut Window,
+        cx: &Context<Self>,
+    ) -> Option<impl IntoElement> {
+        let a = self.active.as_ref()?;
+        let opened = a.details_opened?;
+        let id = a.id;
+        let t = self.theme;
+        let stats = a.details();
+        let phase = if self.prefs.motion {
+            (opened.elapsed().as_secs_f32() / 0.16).min(1.)
+        } else {
+            1.
+        };
+        if phase < 1. {
+            window.request_animation_frame();
+        }
+        let reveal = 1. - (1. - phase).powi(3);
+        let stage = if a.cancelling {
+            "Cancelling…"
+        } else {
+            match a.progress.as_ref().map(|p| p.stage.as_str()) {
+                Some("TRANSLATE") => "Translating",
+                Some("FINAL_REVIEW") => "Reviewing",
+                _ => a.label,
+            }
+        };
+        let subtitle = a
+            .progress
+            .as_ref()
+            .and_then(counts)
+            .map(|(n, total, unit)| format!("{n} / {total} {unit}"));
+        let metric = |name: &'static str, value: String| {
+            column()
+                .flex_1()
+                .min_w_0()
+                .gap_1()
+                .child(div().text_xs().text_color(t.muted).child(name))
+                .child(
+                    div()
+                        .truncate()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(value),
+                )
+        };
+        let speed = stats
+            .speed
+            .map_or_else(|| "—".into(), |n| format!("{n:.1} subs/min"));
+        let eta = stats
+            .remaining
+            .filter(|_| !a.cancelling)
+            .map_or_else(|| "—".into(), clock);
+        let left = if width > 430. { 48. } else { 8. };
+        let cancel = if a.cancelling {
+            "Cancelling…"
+        } else if self
+            .series
+            .as_ref()
+            .is_some_and(|s| s.snapshot.queue.running.is_some())
+        {
+            "Cancel episode"
+        } else {
+            "Cancel task"
+        };
+        Some(
+            column()
+                .id("task-details")
+                .absolute()
+                .occlude()
+                .left(px(left))
+                .bottom(px(BAR_HEIGHT + 6. - (1. - reveal) * 10.))
+                .opacity(reveal)
+                .w(px(368_f32.min((width - left - 8.).max(0.))))
+                .p_3()
+                .gap_3()
+                .bg(t.panel)
+                .text_sm()
+                .text_color(t.text)
+                .border_1()
+                .border_color(t.line)
+                .rounded_lg()
+                .shadow_lg()
+                .on_mouse_down_out(cx.listener(|v, _, _, cx| {
+                    v.close_details(cx);
+                }))
+                .child(
+                    row()
+                        .gap_2()
+                        .child(div().size(px(7.)).rounded_full().bg(t.accent))
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child(stage))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_xs()
+                                .text_color(t.muted)
+                                .child(a.subject.clone().unwrap_or_default()),
+                        )
+                        .child(
+                            tool(t, "close-details")
+                                .size(px(24.))
+                                .child(icon("x", t.muted).size(px(14.)))
+                                .on_click(cx.listener(|v, _, _, cx| {
+                                    v.close_details(cx);
+                                })),
+                        ),
+                )
+                .child(
+                    column()
+                        .rounded_md()
+                        .bg(t.bg)
+                        .p_3()
+                        .gap_3()
+                        .when(a.translation, |d| {
+                            d.child(
+                                row()
+                                    .gap_2()
+                                    .child(metric("Translation speed", speed))
+                                    .child(metric("Elapsed", clock(stats.elapsed))),
+                            )
+                            .child(
+                                row()
+                                    .gap_2()
+                                    .child(metric("Estimated time left", eta))
+                                    .child(metric("Retries", stats.retries.to_string())),
+                            )
+                        })
+                        .when(!a.translation, |d| {
+                            d.child(row().child(metric("Elapsed", clock(stats.elapsed))))
+                        }),
+                )
+                .child(
+                    row()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_xs()
+                                .text_color(t.muted)
+                                .child(subtitle.unwrap_or_else(|| "Waiting for progress…".into())),
+                        )
+                        .child(
+                            button(t, "cancel-task-details", cancel, !a.cancelling)
+                                .h(px(28.))
+                                .text_xs()
+                                .text_color(t.danger)
+                                .on_click(cx.listener(move |v, _, _, cx| {
+                                    if let Some(a) =
+                                        v.active.as_mut().filter(|a| a.id == id && !a.cancelling)
+                                    {
+                                        a.cancel();
+                                        cx.notify();
+                                    }
+                                })),
+                        ),
+                ),
+        )
+    }
+
     pub(super) fn show_queue(&mut self, cx: &mut Context<Self>) {
         if let Some(s) = &mut self.series {
             s.snapshot.collapsed = false;
@@ -217,8 +432,26 @@ impl Workspace {
             .or_else(|| p.map(|e| e.stage.replace('_', " ")))
             .unwrap_or_else(|| "Preheating…".into());
         let wide = width >= if series.is_some() { 950. } else { 750. };
-        let mut content = row()
-            .flex_1()
+        let was_open = active.details_opened.is_some();
+        let task_id = active.id;
+        let trigger = row()
+            .id("task-meter")
+            .cursor_pointer()
+            .rounded_md()
+            .h(px(26.))
+            .hover(move |d| d.bg(t.raised))
+            .when(was_open, |d| d.bg(t.raised))
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(move |v, _, _, cx| {
+                    if was_open {
+                        v.close_details(cx);
+                    } else {
+                        v.open_details(task_id, cx);
+                    }
+                    cx.stop_propagation();
+                }),
+            )
             .min_w_0()
             .gap_2()
             .child(div().min_w_0().truncate().text_color(t.text).child(label))
@@ -233,6 +466,7 @@ impl Workspace {
                     if r < 1. { (r * 100.).min(99.) } else { 100. }
                 )))
             });
+        let mut content = row().flex_1().min_w_0().child(trigger);
         if width >= 610.
             && let Some(a) = series
             && let Some(strip) = self.season_meter(a, width, animate, cx)
@@ -247,6 +481,12 @@ impl Workspace {
 mod tests {
     use super::*;
     use subbake_app::{ProgressUnit, TaskKind};
+    #[test]
+    fn elapsed_time_switches_to_hours() {
+        assert_eq!(clock(Duration::from_secs(0)), "00:00");
+        assert_eq!(clock(Duration::from_secs(3599)), "59:59");
+        assert_eq!(clock(Duration::from_secs(3662)), "1:01:02");
+    }
     #[test]
     fn long_seasons_keep_the_running_episode_visible() {
         assert_eq!(visible_range(8, 7, 12), 0..8);

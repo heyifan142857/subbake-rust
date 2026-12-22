@@ -233,6 +233,9 @@ where
             let generated = if let Some(response) = response.take() {
                 Ok(response)
             } else {
+                if last_error.is_some() {
+                    pipeline.report_retry();
+                }
                 pipeline
                     .execute_review_json(&messages)
                     .and_then(|(json, call_usage)| {

@@ -91,10 +91,15 @@ impl ProgressEvent {
 
 pub trait ProgressSink: Send + Sync {
     fn emit(&self, event: ProgressEvent);
+    /// One new retry in the current run, independent of checkpoint usage.
+    fn retry(&self) {}
 }
 impl<T: ProgressSink + ?Sized> ProgressSink for Arc<T> {
     fn emit(&self, event: ProgressEvent) {
         (**self).emit(event);
+    }
+    fn retry(&self) {
+        (**self).retry();
     }
 }
 

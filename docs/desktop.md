@@ -125,6 +125,21 @@ Only run commands you trust. No command is sent on opening a directory.
 5. Review the comparison and output issues, then use **Show in folder**
    to locate the saved file.
 
+### Task details
+
+Click the inline progress bar to open task details above the status bar.
+Click it again, click outside or press Esc to dismiss the panel. The task
+keeps running. **Cancel task** requests cancellation. In a series, **Cancel
+episode** only stops the active episode and the queue can continue.
+
+Elapsed time starts when the current job starts. Translation speed counts
+newly completed subtitles per minute since the translation phase began,
+excluding subtitles restored from a checkpoint. Estimated time left covers
+the current translation phase only. It excludes review and other episodes.
+A dash means there is no estimate yet or the phase has finished. Retries
+count provider request retries and pipeline recovery attempts in this run,
+including batch corrections. The count resets for each episode.
+
 ### Proofread a translation
 
 Select a translated row and click **Edit** or press F2. The editor shows the

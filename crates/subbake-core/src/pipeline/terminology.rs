@@ -165,6 +165,11 @@ where
                 self.options.execution.max_requests,
                 self.options.execution.max_tokens,
             )?;
+            if last_error.is_some()
+                && let Some(progress) = self.progress
+            {
+                progress.retry();
+            }
             let response = self
                 .backend
                 .execute(

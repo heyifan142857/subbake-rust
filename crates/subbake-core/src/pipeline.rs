@@ -187,6 +187,12 @@ where
         self.accounting.record_response_tokens(responses);
     }
 
+    fn report_retry(&self) {
+        if let Some(sink) = &self.progress {
+            sink.retry();
+        }
+    }
+
     fn report(
         &self,
         stage: &str,
@@ -894,6 +900,7 @@ where
                     // and requeue only the throttled batch once through the normal single-call
                     // path. A second rate limit remains an outer failure.
                     self.note_translation_rate_limit();
+                    self.report_retry();
                     results.insert(
                         batch_index,
                         self.translate_batch_impl(
@@ -993,6 +1000,9 @@ where
                 )));
             }
             let request_hash = request_hash(&self.options, CacheStage::Translate, &messages);
+            if last_error.is_some() {
+                self.report_retry();
+            }
             match self.translate_once(batch, marker_scope, &messages, &request_hash) {
                 Ok(result) => return Ok(result),
                 Err(error) => {
@@ -1034,6 +1044,7 @@ where
                             resolved: false,
                             error: None,
                         });
+                        self.report_retry();
                         match self.translate_split(
                             batch_index,
                             batch,
@@ -1250,6 +1261,9 @@ where
                 messages.push(retry_correction_message(error));
             }
             let request_hash = request_hash(&self.options, CacheStage::Review, &messages);
+            if last_error.is_some() {
+                self.report_retry();
+            }
             match self.review_once(batch, &messages, &request_hash) {
                 Ok(result) => return Ok(result),
                 Err(error) => {
@@ -3209,6 +3223,14 @@ mod tests {
     #[test]
     fn turbo_rate_limit_requeues_only_failed_batch_and_reduces_real_concurrency() {
         let limits = Arc::new(Mutex::new(Vec::new()));
+        struct Retries(AtomicUsize);
+        impl ProgressSink for Retries {
+            fn emit(&self, _: ProgressEvent) {}
+            fn retry(&self) {
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        let retries = Arc::new(Retries(AtomicUsize::new(0)));
         let single_retries = Arc::new(AtomicUsize::new(0));
         let mut options = PipelineOptions::new("adaptive.txt".into());
         options.execution.batch_size = 1;
@@ -3222,7 +3244,8 @@ mod tests {
                 single_retries: Arc::clone(&single_retries),
             },
             options,
-        );
+        )
+        .with_progress(Box::new(retries.clone()));
 
         let run = pipeline
             .run_document(&document(
@@ -3233,6 +3256,7 @@ mod tests {
 
         assert_eq!(run.translated_segments.len(), 5);
         assert_eq!(single_retries.load(Ordering::SeqCst), 1);
+        assert_eq!(retries.0.load(Ordering::Relaxed), 1);
         assert_eq!(*limits.lock().expect("limits lock"), vec![2, 1]);
     }
 

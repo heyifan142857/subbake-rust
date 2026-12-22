@@ -829,6 +829,10 @@ impl Render for Workspace {
             )
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
                 let key = &event.keystroke;
+                if key.key == "escape" && view.close_details(cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 if view.proof.is_some() {
                     view.proof_key(key, window, cx);
                     return;
@@ -968,6 +972,9 @@ impl Render for Workspace {
                     }),
             )
             .child(self.footer(width, cx).rounded_bl(edge).rounded_br(edge))
+            .when_some(self.details_panel(width, window, cx), |d, panel| {
+                d.child(panel)
+            })
             .when_some(self.app_menu, |d, state| {
                 d.child(self.menu_popup(state, window, cx))
             })

@@ -39,6 +39,7 @@ static BACKEND_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 /// normalization. Public aliases make the registry's four adapters explicit.
 #[derive(Clone)]
 pub struct ProtocolAdapter {
+    progress: Option<subbake_core::SharedProgress>,
     config: BackendConfig,
     format: ApiFormat,
     key: String,
@@ -307,11 +308,19 @@ pub fn build_protocol_backend(
     config: &BackendConfig,
     timeout: f64,
 ) -> AdapterResult<Box<dyn LlmBackend>> {
+    protocol_with_progress(config, timeout, None)
+}
+pub(crate) fn protocol_with_progress(
+    config: &BackendConfig,
+    timeout: f64,
+    progress: Option<subbake_core::SharedProgress>,
+) -> AdapterResult<Box<dyn LlmBackend>> {
     let format = config
         .api_format
         .ok_or_else(|| AdapterError::invalid_input("api_format is required"))?;
     let key = config.require_key()?;
     Ok(Box::new(ProtocolAdapter {
+        progress,
         config: config.clone(),
         format,
         key,
@@ -360,6 +369,7 @@ impl ProtocolAdapter {
             &self.config.display_name,
             cancellation,
             native_tools,
+            self.progress.as_deref(),
         )
         .await
     }
@@ -731,6 +741,7 @@ pub fn list_models(
         "Provider",
         cancellation,
         false,
+        None,
     ))?;
     let items = json["data"]
         .as_array()

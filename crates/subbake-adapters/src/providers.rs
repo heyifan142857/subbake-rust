@@ -166,11 +166,18 @@ pub fn build_backend_with_timeout(
     config: &BackendConfig,
     timeout: f64,
 ) -> AdapterResult<Box<dyn LlmBackend>> {
+    build_backend_with_progress(config, timeout, None)
+}
+pub(crate) fn build_backend_with_progress(
+    config: &BackendConfig,
+    timeout: f64,
+    progress: Option<subbake_core::SharedProgress>,
+) -> AdapterResult<Box<dyn LlmBackend>> {
     config.validate()?;
     if config.id.eq_ignore_ascii_case("mock") {
         return Ok(Box::new(MockBackend::new(config.model.clone())));
     }
-    crate::llm_backends::build_protocol_backend(config, timeout)
+    crate::llm_backends::protocol_with_progress(config, timeout, progress)
 }
 
 pub fn check_provider(request: ProviderCheckRequest) -> AdapterResult<ProviderCheckOutcome> {
