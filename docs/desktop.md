@@ -301,7 +301,7 @@ the configuration fails to load.
 
 ## Architecture and checks
 
-The CLI, desktop and libraries share the root Cargo workspace, Rust 1.100.0
+The CLI, desktop (`crates/subbake-desktop`) and libraries share the root Cargo workspace, Rust 1.100.0
 toolchain, Cargo.lock and target directory. GPUI 0.3 belongs to the desktop
 package. Default members keep CLI builds independent of graphics libraries.
 The CLI and libraries retain Rust 1.88 as their minimum version.

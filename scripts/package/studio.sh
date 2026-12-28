@@ -22,9 +22,9 @@ root="$work/root"
 bin="$root/usr/bin/sbake-gui"
 install -Dm755 "$target/release/sbake-gui" "$bin"
 strip --strip-unneeded "$bin"
-desktop-file-validate desktop/assets/subbake.desktop
-install -Dm644 desktop/assets/subbake.desktop "$root/usr/share/applications/subbake.desktop"
-install -Dm644 desktop/assets/subbake.svg "$root/usr/share/icons/hicolor/scalable/apps/subbake.svg"
+desktop-file-validate crates/subbake-desktop/assets/subbake.desktop
+install -Dm644 crates/subbake-desktop/assets/subbake.desktop "$root/usr/share/applications/subbake.desktop"
+install -Dm644 crates/subbake-desktop/assets/subbake.svg "$root/usr/share/icons/hicolor/scalable/apps/subbake.svg"
 doc="$root/usr/share/doc/subbake-studio"
 install -Dm644 LICENSE "$doc/copyright"
 install -m644 docs/desktop.md docs/local-models.md "$doc/"

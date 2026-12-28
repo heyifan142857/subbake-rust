@@ -9,7 +9,7 @@ dpkg-deb -x "$packages"/*.deb "$work/deb"
 rpm2cpio "$packages"/*.rpm | (cd "$work/rpm" && cpio -id --quiet)
 for dir in "$work/deb" "$work/rpm"; do
     desktop-file-validate "$dir/usr/share/applications/subbake.desktop"
-    cmp desktop/assets/subbake.svg "$dir/usr/share/icons/hicolor/scalable/apps/subbake.svg"
+    cmp crates/subbake-desktop/assets/subbake.svg "$dir/usr/share/icons/hicolor/scalable/apps/subbake.svg"
     mkdir "$dir/debug"
     ln -s "$dir/usr/bin/sbake-gui" "$dir/debug/sbake-gui"
     export CARGO_TARGET_DIR="$dir"

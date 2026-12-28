@@ -5,10 +5,16 @@ members = [
   "crates/subbake-agent",
   "crates/subbake-app",
   "crates/subbake-cli",
-  "desktop",
+  "crates/subbake-desktop",
 ]
 # Plain cargo build/test stays usable without Linux desktop development libraries.
-default-members = ["crates/*"]
+default-members = [
+  "crates/subbake-core",
+  "crates/subbake-adapters",
+  "crates/subbake-agent",
+  "crates/subbake-app",
+  "crates/subbake-cli",
+]
 resolver = "3"
 
 [workspace.package]
