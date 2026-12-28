@@ -42,9 +42,11 @@ pub fn load_sidecar(original: &SubtitleDocument, path: &Path) -> AppResult<Trans
     if bilingual {
         let source = &comparison.source;
         let rows = &comparison.translated;
+        let alternatives = subbake_core::pipeline::source_spelling_proposals(source);
         let mut choices = Vec::new();
         for order in [BilingualOrder::SourceFirst, BilingualOrder::TargetFirst] {
             let mut targets = source.clone();
+            let mut matched = source.clone();
             let valid = if original.format == "txt" {
                 rows.len() == 2 * source.len()
                     && targets
@@ -60,27 +62,37 @@ pub fn load_sidecar(original: &SubtitleDocument, path: &Path) -> AppResult<Trans
                         })
             } else {
                 rows.len() == source.len()
-                    && targets.iter_mut().zip(rows).all(|(target, row)| {
-                        let part = match order {
-                            BilingualOrder::SourceFirst => row
-                                .text
-                                .strip_prefix(&target.text)
-                                .and_then(|s| s.strip_prefix('\n')),
-                            BilingualOrder::TargetFirst => row
-                                .text
-                                .strip_suffix(&target.text)
-                                .and_then(|s| s.strip_suffix('\n')),
-                        };
-                        if let Some(text) = part {
-                            target.text = text.to_owned();
-                            true
-                        } else {
-                            false
-                        }
-                    })
+                    && targets
+                        .iter_mut()
+                        .zip(rows)
+                        .enumerate()
+                        .all(|(index, (target, row))| {
+                            let split = |text: &str| match order {
+                                BilingualOrder::SourceFirst => row
+                                    .text
+                                    .strip_prefix(text)
+                                    .and_then(|s| s.strip_prefix('\n')),
+                                BilingualOrder::TargetFirst => row
+                                    .text
+                                    .strip_suffix(text)
+                                    .and_then(|s| s.strip_suffix('\n')),
+                            };
+                            let part = split(&target.text).or_else(|| {
+                                let alternative = alternatives.get(&index)?;
+                                let text = split(alternative)?;
+                                matched[index].text.clone_from(alternative);
+                                Some(text)
+                            });
+                            if let Some(text) = part {
+                                target.text = text.to_owned();
+                                true
+                            } else {
+                                false
+                            }
+                        })
             };
             if valid {
-                choices.push((order, targets));
+                choices.push((order, targets, matched));
             }
         }
         if choices.len() != 1 {
@@ -88,7 +100,8 @@ pub fn load_sidecar(original: &SubtitleDocument, path: &Path) -> AppResult<Trans
                 "Cannot identify the original language in this bilingual file",
             ));
         }
-        if let Some((order, targets)) = choices.pop() {
+        if let Some((order, targets, matched)) = choices.pop() {
+            comparison.source = matched;
             comparison.render.bilingual_order = order;
             comparison.translated = targets;
         }
@@ -105,7 +118,9 @@ pub fn load_sidecar(original: &SubtitleDocument, path: &Path) -> AppResult<Trans
             ));
         }
     }
-    let rendered = render_document(original, &comparison.translated, &comparison.render)?;
+    let mut effective = original.clone();
+    effective.segments.clone_from(&comparison.source);
+    let rendered = render_document(&effective, &comparison.translated, &comparison.render)?;
     if std::fs::read(path)? != rendered.as_bytes() {
         return Err(AppError::invalid_input(
             "Cannot safely reproduce the saved layout",
@@ -247,6 +262,22 @@ mod tests {
             index: 0,
             text: "早安".into(),
         })
+    }
+
+    #[test]
+    fn reopen_corrected_bilingual_source_only_for_known_proposals() -> AppResult<()> {
+        let temp = tempfile::tempdir()?;
+        let mut edit = fixture(temp.path(), true)?;
+        fs::write(&edit.original.path, ORIGINAL.replace("Hello", "teh moon"))?;
+        edit.original = read_document(&edit.original.path)?;
+        let before = fs::read_to_string(&edit.output)?;
+        fs::write(&edit.output, before.replace("Hello", "another line"))?;
+        assert!(load_sidecar(&edit.original, &edit.output).is_err());
+        fs::write(&edit.output, before.replace("Hello", "the moon"))?;
+        edit.comparison = load_sidecar(&edit.original, &edit.output)?;
+        assert_eq!(edit.comparison.source[0].text, "the moon");
+        save(edit, &Default::default())?;
+        Ok(())
     }
 
     #[test]

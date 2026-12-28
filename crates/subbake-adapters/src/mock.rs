@@ -72,6 +72,23 @@ impl LlmBackend for MockBackend {
             .join("\n");
         let task = extract_between(&prompt, "TASK_START", "TASK_END")?.trim();
         let payload = match task {
+            "proofread_source" => {
+                let json = messages
+                    .last()
+                    .and_then(|m| m.content.lines().last())
+                    .unwrap_or_default();
+                let cues: Vec<serde_json::Value> = serde_json::from_str(json)
+                    .map_err(|e| LlmCallError::InvalidResponse(e.to_string()))?;
+                let lines = cues
+                    .iter()
+                    .map(|cue| {
+                        serde_json::json!({
+                            "id": cue["id"], "corrected_source": cue["proposal"]
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                Ok(serde_json::json!({"lines": lines}))
+            }
             "translate_subtitles" => serde_json::to_value(translate_subtitles(&prompt)?),
             "review_translations" => serde_json::to_value(review_translations(&prompt)?),
             "extract_document_guide" => serde_json::to_value(TerminologyPreflightResult::default()),
@@ -233,6 +250,7 @@ fn review_translations(prompt: &str) -> CoreResult<ReviewResult> {
     })?;
     let lines = entries
         .iter()
+        .filter(|_| review["policy"] != "full")
         .map(|entry| TranslationLine {
             id: entry["id"].as_str().unwrap_or_default().to_owned(),
             translation: entry["translation"].as_str().unwrap_or_default().to_owned(),

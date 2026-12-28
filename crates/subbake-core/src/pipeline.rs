@@ -33,6 +33,7 @@ use crate::validation::{
 mod accounting;
 mod name_alignment;
 mod ocr_correction;
+pub use ocr_correction::source_spelling_proposals;
 mod online_terminology;
 mod persistence;
 mod planning;
@@ -118,6 +119,10 @@ where
             cancellation: CancellationGuard::never(),
             progress: None,
         }
+    }
+
+    pub fn document_guide(&self) -> &crate::entities::DocumentGuide {
+        &self.memory.document_guide
     }
 
     pub fn with_progress(mut self, progress: Box<dyn ProgressSink>) -> Self {
@@ -298,6 +303,31 @@ where
             ));
         }
         let correction = ocr_correction::run(self, document)?;
+        let original = self.options.identity.execution_fingerprint.clone();
+        if self.options.execution.mode == crate::TranslationMode::Cinema {
+            let changes = document
+                .segments
+                .iter()
+                .zip(&correction.source_segments)
+                .filter(|(a, b)| a.text != b.text)
+                .map(|(_, b)| (&b.id, &b.text))
+                .collect::<Vec<_>>();
+            self.options.identity.execution_fingerprint = Some(crate::storage::sha1_hex(
+                serde_json::json!(["cinema-proofread-v1", original, changes])
+                    .to_string()
+                    .as_bytes(),
+            ));
+        }
+        let result = self.run_corrected(document, correction);
+        self.options.identity.execution_fingerprint = original;
+        result
+    }
+
+    fn run_corrected(
+        &mut self,
+        document: &SubtitleDocument,
+        correction: ocr_correction::OcrCorrectionRun,
+    ) -> CoreResult<PipelineRun> {
         let mut source_document = document.clone();
         source_document.segments = correction.source_segments.clone();
         let document = &source_document;
@@ -329,15 +359,21 @@ where
             self.options.execution.batch_token_budget,
         );
         let translation_scene_groups = BatchPlanner::scene_group_ids(&batches);
-        let original_batches = BatchPlanner::new(
-            self.options.execution.batch_size,
-            self.options.execution.batch_token_budget,
-        )
-        .scene_aware(
-            self.options.execution.review_policy != ReviewPolicy::Full
-                && policy.context_strategy.uses_scene_boundaries(),
-        )
-        .split(&document.segments);
+        let review_size = if self.options.execution.mode == crate::TranslationMode::Cinema
+            && self.options.execution.review_policy == ReviewPolicy::Full
+            && self.language_rules.has("target-zh")
+        {
+            self.options.execution.batch_size.min(16)
+        } else {
+            self.options.execution.batch_size
+        };
+        let original_batches =
+            BatchPlanner::new(review_size, self.options.execution.batch_token_budget)
+                .scene_aware(
+                    self.options.execution.review_policy != ReviewPolicy::Full
+                        && policy.context_strategy.uses_scene_boundaries(),
+                )
+                .split(&document.segments);
         let review_scene_groups = BatchPlanner::scene_group_ids(&original_batches);
         let planned_batches = BatchPlanner::describe(&batches);
         let state_path = self
@@ -4785,6 +4821,76 @@ mod tests {
             .expect_err("an explicit user glossary must remain authoritative");
         assert!(error.to_string().contains("line 69"));
         assert!(error.to_string().contains("`Lord` -> `勋爵`"));
+    }
+
+    #[test]
+    fn cinema_reads_every_cue_and_carries_story_and_voice_forward() {
+        struct StoryBackend(usize);
+        impl LlmBackend for StoryBackend {
+            fn supports_terminology_preflight(&self) -> bool {
+                true
+            }
+            fn provider_name(&self) -> &str {
+                "test"
+            }
+            fn model_name(&self) -> &str {
+                "story"
+            }
+            fn execute(
+                &mut self,
+                request: GenerationRequest,
+                _: &CancellationGuard,
+            ) -> Result<GenerationResponse, LlmCallError> {
+                let messages = request_messages(request)?;
+                let json = messages[1]
+                    .content
+                    .trim_start_matches("TERMINOLOGY_JSON_START")
+                    .trim_end_matches("TERMINOLOGY_JSON_END");
+                let data: serde_json::Value = serde_json::from_str(json).expect("preflight JSON");
+                for cue in data["document_samples"].as_array().expect("all cues") {
+                    assert_eq!(cue["source"], format!("Line {}", self.0));
+                    assert_eq!(cue["speaker"], "Mira");
+                    self.0 += 1;
+                }
+                let guide = if data["final_block"] == true {
+                    assert_eq!(self.0, 110);
+                    assert_eq!(data["previous_guide"]["synopsis"], "A letter goes missing.");
+                    assert_eq!(
+                        data["previous_guide"]["characters"][0]["style"],
+                        "clipped and formal"
+                    );
+                    serde_json::json!({"synopsis":"The letter was hidden by the courier."})
+                } else {
+                    serde_json::json!({"synopsis":"A letter goes missing.","characters":[{"canonical_source":"Mira","canonical_target":"米拉","speaking_style":"clipped and formal"}]})
+                };
+                Ok(GenerationResponse::json(
+                    serde_json::json!({"guide":guide}),
+                    Usage {
+                        requests: 1,
+                        ..Default::default()
+                    },
+                ))
+            }
+        }
+        let mut doc = document("story.srt", &["line"; 110]);
+        for (i, cue) in doc.segments.iter_mut().enumerate() {
+            cue.text = format!("Line {i}");
+            cue.semantic.speaker = Some("Mira".into());
+        }
+        let mut opts = PipelineOptions::new("story.srt".into());
+        opts.execution.mode = crate::TranslationMode::Cinema;
+        opts.execution.terminology_preflight = true;
+        let mut pipeline = SubtitlePipeline::new(StoryBackend(0), opts);
+        let stats = pipeline.run_terminology_preflight(&doc).expect("analyze");
+        assert_eq!(stats.usage.requests, 2);
+        assert_eq!(
+            pipeline.document_guide().synopsis,
+            "The letter was hidden by the courier."
+        );
+        assert_eq!(
+            pipeline.document_guide().characters[0].speaking_style,
+            "clipped and formal"
+        );
     }
 
     #[test]

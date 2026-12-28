@@ -423,6 +423,8 @@ fn run_subtitle(
         &request.settings.translation.target_language,
         request.settings.translation.mode == subbake_core::TranslationMode::Economy,
     );
+    let guide_report = paths.run_dir.join("document_guide.json");
+    let correction_report = paths.run_dir.join("source_correction_report.json");
     let store = FileRuntimeStore::new(paths);
     store.ensure_layout().map_err(AdapterError::from)?;
 
@@ -483,6 +485,17 @@ fn run_subtitle(
         ));
     }
 
+    if request.settings.translation.mode == subbake_core::TranslationMode::Cinema
+        && request.settings.translation.terminology_preflight
+    {
+        let bytes = serde_json::to_vec_pretty(pipeline.document_guide()).map_err(|source| {
+            AdapterError::Serialization {
+                context: "serialize Cinema document guide",
+                source,
+            }
+        })?;
+        write_file_atomically(&guide_report, &bytes)?;
+    }
     let render_options = RenderOptions::new(
         request.settings.output.bilingual,
         request.settings.output.format.clone(),
@@ -494,6 +507,23 @@ fn run_subtitle(
     let quality = inspect_quality(&quality_document, quality_policy(&request.settings));
     enforce_quality_gate(&quality, quality_gate)?;
     check_cancelled(cancellation)?;
+    if request.settings.translation.mode == subbake_core::TranslationMode::Cinema
+        && ocr_source.is_none()
+    {
+        let changes = document
+            .segments
+            .iter()
+            .zip(&run.source_segments)
+            .filter(|(a, b)| a.text != b.text)
+            .map(|(a, b)| serde_json::json!({"id":a.id,"original":a.text,"corrected":b.text}))
+            .collect::<Vec<_>>();
+        let bytes = serde_json::to_vec_pretty(&serde_json::json!({"version":1,"changes":changes}))
+            .map_err(|source| AdapterError::Serialization {
+                context: "serialize source corrections",
+                source,
+            })?;
+        write_file_atomically(&correction_report, &bytes)?;
+    }
     let mut source_document = document.clone();
     source_document.segments = run.source_segments.clone();
     let rendered = subbake_core::formats::render_document(
@@ -1244,6 +1274,53 @@ mod tests {
         assert!(bilingual_path.ends_with("clip.bilingual.txt"));
         assert_eq!(bilingual.result.resumed_translation_batches, 1);
         assert_eq!(bilingual_text, "[MOCK-EN] hello\nhello\n");
+    }
+
+    #[test]
+    fn cinema_proofreads_before_bilingual_render_and_preserves_original() {
+        let temporary = temp_root("cinema-proofreading");
+        let root = temporary.path();
+        let input_path = root.join("clip.srt");
+        let output_path = root.join("clip.bilingual.srt");
+        let original = "1\n00:00:01,000 --> 00:00:06,000\nI saw teh moon.\n";
+        fs::write(&input_path, original).expect("cinema proofreading fixture");
+        let mut settings = ResolvedSettings::default();
+        settings.translation.source_language = "English".into();
+        settings.translation.target_language = "Chinese".into();
+        settings.translation.mode = subbake_core::TranslationMode::Cinema;
+        settings.translation.review_policy = subbake_core::ReviewPolicy::Full;
+        settings.output.bilingual = true;
+        settings.storage.runtime_dir = Some(root.join("runtime"));
+        for _ in 0..2 {
+            let result = translate_subtitle(TranslationRequest {
+                input_path: input_path.clone(),
+                output_path: Some(output_path.clone()),
+                output_language_tag: None,
+                overwrite: true,
+                runtime_reuse: RuntimeReusePolicy::Configured,
+                settings: settings.clone(),
+            })
+            .expect("cinema proofreading fixture");
+            assert_eq!(result.result.review_batches, 1);
+            let text = fs::read_to_string(&output_path).expect("cinema proofreading fixture");
+            assert!(text.contains("00:00:01,000 --> 00:00:06,000"));
+            assert!(text.contains("I saw the moon."));
+            assert!(!text.contains("teh"));
+            assert_eq!(
+                fs::read_to_string(&input_path).expect("cinema proofreading fixture"),
+                original
+            );
+        }
+        let dir = fs::read_dir(root.join("runtime/runs"))
+            .expect("cinema proofreading fixture")
+            .next()
+            .expect("cinema proofreading fixture")
+            .expect("cinema proofreading fixture")
+            .path();
+        let report = fs::read_to_string(dir.join("source_correction_report.json"))
+            .expect("cinema proofreading fixture");
+        assert!(report.contains("I saw teh moon."));
+        assert!(report.contains("I saw the moon."));
     }
 
     #[test]

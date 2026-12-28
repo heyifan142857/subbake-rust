@@ -18,3 +18,8 @@ fuzz/Cargo.lock
 # Private local provider configuration
 /subbake.toml
 /.subbake.toml
+
+# Local Studio exports and generated sample subtitles
+/SubBake Output/
+/sample.translated.*
+/sample.bilingual.*

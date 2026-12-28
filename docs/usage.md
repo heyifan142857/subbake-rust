@@ -437,6 +437,42 @@ fails when requested terminology preflight is unavailable or fails; set
 `allow_degraded_preflight = true` or pass `--allow-degraded-preflight` to opt in
 to the previous best-effort behavior.
 
+### Cinema proofreading
+
+```bash
+sbake translate movie.srt --mode cinema --target-lang Chinese --review full --bilingual
+```
+
+With terminology preflight enabled (the Cinema default), the model reads all
+subtitle cues in chronological blocks of up to 96. Each block receives the
+previous synopsis and relevant character notes. Smaller blocks are used when
+the request budget requires it. Each analysis request uses the configured
+backend and counts toward request and token limits on a cache miss. The
+resulting `document_guide.json` in the run directory includes the cumulative
+synopsis, relationships, forms of address, and speaking styles. Translation
+and review prioritize explicitly labeled speakers. Unlabeled dialogue may
+lack enough evidence to assign a voice. Analysis uses text and speaker
+metadata only. It does not inspect video frames or identify voices by sound.
+
+Cinema checks text subtitle and ASR cues before translation. A small spelling
+list covers selected Chinese and English mistakes. For English or automatic
+source detection, a capitalized word seen in one cue can also be checked
+against a unique spelling seen in at least three cues that differs by one
+letter. The model sees two neighboring cues on either side and can accept
+the exact suggestion or keep the original. This does not verify dialogue
+against audio. Plain TXT and bitmap OCR retain their existing paths.
+
+The original file stays intact. Accepted corrections feed terminology,
+translation and bilingual output. Inspect `source_correction_report.json`
+in the run directory for original and corrected lines. Dry runs skip source
+proofreading. Source checks can make additional requests even with translation
+review off.
+
+With Cinema and full review, Chinese output receives dialogue editing and
+a spelling check in the same review request for every cue, in batches of
+up to 16. This can increase token usage and runtime. Choose Turbo for the
+previous faster workflow.
+
 ### Review and readability limits
 
 Enable targeted or full model review:
@@ -645,6 +681,26 @@ normalization so a delayed audio track does not produce a globally early
 subtitle.
 
 ## Transcription and translation pipeline
+
+For a local movie, try:
+
+```bash
+sbake pipeline movie.mp4 --mode cinema --source-lang English --target-lang Chinese --bilingual
+```
+
+With automatic input selection, `pipeline` checks the video directory before
+probing embedded subtitles or starting ASR. It prefers matching language tags
+such as `movie.en.srt` and `movie.eng.srt` for an explicit source language,
+then an exact stem such as `movie.ass`. In Auto mode the exact stem ranks
+first. Only parseable timed files are considered. Script and bilingual
+checks sample the first 80 nonempty cues. This does not verify audio sync.
+Generated translated/bilingual suffixes, symlinks and files above 16 MiB
+are skipped. A tie at the highest usable rank falls back to the ordinary
+media workflow. Select a subtitle file directly to resolve ambiguity.
+An explicit subtitle track, transcription sidecar or container output
+bypasses automatic discovery. A discovered subtitle uses the normal
+subtitle output name and leaves the movie untouched. No network search is
+performed. The selected text is processed by the configured model.
 
 Use `pipeline` when the input may require transcription before translation:
 

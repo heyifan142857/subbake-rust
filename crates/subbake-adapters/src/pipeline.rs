@@ -1,3 +1,4 @@
+mod sidecar;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
@@ -304,6 +305,19 @@ pub fn run_pipeline_cancellable_with_progress_and_quality(
         &mut request.transcription_settings,
         &request.settings,
     );
+    if let Some(path) = sidecar::find(&request, cancellation)? {
+        let mut event = subbake_core::ProgressEvent::running(
+            subbake_core::TaskKind::Translation,
+            "DISCOVER_SIDECAR",
+            1,
+            Some(1),
+            subbake_core::ProgressUnit::Steps,
+        );
+        event.state = subbake_core::TaskState::Completed;
+        event.message = Some(format!("Using local subtitles: {}", path.display()));
+        progress.emit(event);
+        request.input_path = path;
+    }
     if is_supported_subtitle_path(&request.input_path) {
         let outcome = crate::translation::translate_subtitle_cancellable_with_progress_and_quality(
             TranslationRequest {

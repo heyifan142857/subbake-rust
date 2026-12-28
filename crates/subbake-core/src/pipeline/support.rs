@@ -167,7 +167,7 @@ pub(super) fn build_translation_messages_with_rules(
             );
         }
 
-        let guide = memory.select_relevant_document_guide(&guide_texts);
+        let guide = memory.select_scene_guide(&guide_texts, batch);
         if !guide.is_empty() {
             context["document_guide"] = serde_json::to_value(guide).unwrap_or_default();
         }
@@ -238,7 +238,14 @@ pub(super) fn build_translation_messages_with_rules(
     } else {
         "Tokens shaped like ⟦T<number>⟧ and ⟦/T<number>⟧ mark a terminology span. Translate the text inside normally while copying both markers exactly once and in order. Do not return separate terms, glossary_updates, or terminology_updates."
     };
-    let language_guidance = language_rules.translation_guidance().unwrap_or_default();
+    let mut language_guidance = language_rules
+        .translation_guidance()
+        .unwrap_or_default()
+        .to_owned();
+    if options.execution.mode == crate::TranslationMode::Cinema && !memory.document_guide.is_empty()
+    {
+        language_guidance.push_str(crate::memory::VOICE_GUIDANCE);
+    }
     let system = format!(
         "TASK_START\ntranslate_subtitles\nTASK_END\n\
 Return JSON only with this shape:\n\
@@ -962,7 +969,17 @@ mod tests {
 
     #[test]
     fn translation_prompt_includes_semantic_metadata_without_making_it_editable() {
-        let options = PipelineOptions::new("episode.ass".into());
+        let mut options = PipelineOptions::new("episode.ass".into());
+        options.execution.mode = crate::TranslationMode::Cinema;
+        let mut memory = ContextMemory::default();
+        memory
+            .document_guide
+            .characters
+            .push(crate::entities::DocumentCharacter {
+                canonical_source: "Alice".into(),
+                speaking_style: "terse and dry".into(),
+                ..Default::default()
+            });
         let mut line = segment("1", "Open");
         line.semantic.speaker = Some("Alice".to_owned());
         line.semantic.style = Some("Sign".to_owned());
@@ -973,11 +990,12 @@ mod tests {
             0,
             &[line],
             &TranslationPromptContext::default(),
-            &ContextMemory::default(),
+            &memory,
             &BTreeMap::new(),
             true,
         );
 
+        assert!(messages[1].content.contains("terse and dry"));
         assert!(messages[1].content.contains("\"speaker\":\"Alice\""));
         assert!(messages[1].content.contains("\"style\":\"Sign\""));
         assert!(

@@ -98,9 +98,14 @@ impl ReviewStage {
                     &options.validation.source_language,
                     &options.validation.target_language,
                 ),
-                ReviewPolicy::Full => {
-                    build_full_review_plan_with_rules(batches, translated, memory, language_rules)
-                }
+                ReviewPolicy::Full => build_full_review_plan_with_rules(
+                    batches,
+                    translated,
+                    memory,
+                    language_rules,
+                    options.execution.mode == crate::TranslationMode::Cinema
+                        && language_rules.has("target-zh"),
+                ),
             }
         };
         let resumed = if plan.is_empty() {
@@ -483,7 +488,10 @@ mod tests {
         )
         .expect("review stage");
 
-        assert_eq!(stage.scene_window_size(0, 3, &[0, 1, 2]), 1);
+        // The unrelated middle cue now gets proofread too. The two "Open" cues
+        // must still be processed in separate windows.
+        assert_eq!(stage.scene_window_size(0, 3, &[0, 1, 2]), 2);
+        assert!(stage.window(1, 1)[0].1.candidate_reasons.contains_key("2"));
         stage
             .apply(
                 1,
@@ -495,7 +503,7 @@ mod tests {
                 Usage::default(),
             )
             .expect("apply first review");
-        let window = stage.window(1, 1);
+        let window = stage.window(2, 1);
         let peer = window[0]
             .1
             .consistency_groups

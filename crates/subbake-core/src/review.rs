@@ -133,7 +133,7 @@ pub(crate) fn build_full_review_plan(
     target_language: &str,
 ) -> Vec<ReviewBatchPlan> {
     let language_rules = LanguageRuleRegistry::resolve(source_language, target_language);
-    build_full_review_plan_with_rules(batches, translated_segments, memory, &language_rules)
+    build_full_review_plan_with_rules(batches, translated_segments, memory, &language_rules, false)
 }
 
 pub(crate) fn build_full_review_plan_with_rules(
@@ -141,6 +141,7 @@ pub(crate) fn build_full_review_plan_with_rules(
     translated_segments: &[SubtitleSegment],
     memory: &ContextMemory,
     language_rules: &ResolvedLanguageRules,
+    cinema_chinese: bool,
 ) -> Vec<ReviewBatchPlan> {
     let all_source = batches.iter().flatten().cloned().collect::<Vec<_>>();
     let mut translations_by_source: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
@@ -175,6 +176,9 @@ pub(crate) fn build_full_review_plan_with_rules(
             let document_index = offset + local_index;
             if has_contextual_pronoun_risk(&all_source, document_index, memory, language_rules) {
                 reasons.push("pronoun/coreference continuity".to_owned());
+            }
+            if cinema_chinese && reasons.is_empty() {
+                reasons.push("Chinese dialogue editing and proofreading".to_owned());
             }
             reasons.sort();
             reasons.dedup();
@@ -453,12 +457,22 @@ pub(crate) fn build_review_messages_with_rules(
                 .collect(),
         );
     }
-    let guide = memory.select_relevant_document_guide(&texts);
+    let guide = memory.select_scene_guide(&texts, source);
     if !guide.is_empty() {
         payload["document_guide"] = serde_json::to_value(guide).unwrap_or_default();
     }
     let payload_json = serde_json::to_string(&payload).unwrap_or_default();
-    let language_guidance = language_rules.review_guidance().unwrap_or_default();
+    let mut language_guidance = language_rules
+        .review_guidance()
+        .unwrap_or_default()
+        .to_owned();
+    if options.execution.mode == crate::TranslationMode::Cinema && !memory.document_guide.is_empty()
+    {
+        language_guidance.push_str(crate::memory::VOICE_GUIDANCE);
+    }
+    if options.execution.mode == crate::TranslationMode::Cinema && language_rules.has("target-zh") {
+        language_guidance.push_str("\nFor each editable cue, first edit stiff literal Chinese into concise spoken dialogue appropriate to the speaker, relationship, scene and available duration. Preserve jokes, register, names, facts, deliberate repetition and sentence fragments. Then proofread the resulting Chinese against the original: fix wrong characters, homophones, 的/地/得, accidental duplicates, missing negations and punctuation. Respect the requested script. Report spelling fixes as fluency. Only return material corrections.");
+    }
     let (system, response_shape, instructions) = match options.execution.review_policy {
         ReviewPolicy::Full => (
             format!(
