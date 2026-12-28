@@ -1,0 +1,27 @@
+{
+  "balance_delta": 0.0,
+  "batches": 1,
+  "cache_hits": 0,
+  "currency": "CNY",
+  "elapsed_ms": 7496,
+  "mode": "economy",
+  "model": "deepseek-flash",
+  "qa": {
+    "errors": 0,
+    "issues": [],
+    "segments": 108,
+    "version": 1,
+    "warnings": 0
+  },
+  "repairs": 0,
+  "reviewed": 0,
+  "success": true,
+  "usage": {
+    "cached_input_tokens": 1792,
+    "input_tokens": 1999,
+    "output_tokens": 1238,
+    "requests": 1,
+    "retries": 0,
+    "total_tokens": 3237
+  }
+}
