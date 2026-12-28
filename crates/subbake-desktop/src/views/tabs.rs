@@ -241,6 +241,7 @@ impl Workspace {
                 strip = strip.child(
                     row()
                         .id(("tab", i))
+                        .relative()
                         .h_full()
                         .w(px(if duplicate { 212. } else { 170. }))
                         .flex_none()
@@ -252,10 +253,15 @@ impl Workspace {
                         .text_xs()
                         .text_color(t.muted)
                         .when(Some(i) == self.tabs.active, |r| {
-                            r.bg(t.bg)
-                                .text_color(t.text)
-                                .border_t_2()
-                                .border_color(t.accent)
+                            r.bg(t.bg).text_color(t.text).child(
+                                div()
+                                    .absolute()
+                                    .top(px(0.))
+                                    .left(px(0.))
+                                    .w_full()
+                                    .h(px(2.))
+                                    .bg(t.accent),
+                            )
                         })
                         .hover(|r| r.bg(t.raised))
                         .when(n < 6, |r| {
