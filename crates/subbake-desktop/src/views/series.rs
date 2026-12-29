@@ -1,8 +1,9 @@
 use super::*;
 use subbake_app::{
     queue::JobState,
-    workspace::{EpisodeSource, JobRequest, Workspace as Series, WorkspaceSettings},
+    workspace::{EpisodeSource, Workspace as Series, WorkspaceSettings},
 };
+use subbake_runtime::scheduler::{self, Scope};
 #[derive(Clone)]
 struct QueueDrag(String);
 impl Render for QueueDrag {
@@ -210,29 +211,15 @@ impl Workspace {
         }
         self.report = None;
         let Some(s) = &mut self.series else { return };
-        let a = &mut s.snapshot;
-        let season = a
-            .episodes
-            .iter()
-            .find(|e| Some(&e.id) == a.current.as_ref())
-            .map(|e| e.season);
-        for ep in &mut a.episodes {
-            let include = match scope {
-                "Current" => Some(&ep.id) == a.current.as_ref(),
-                "Season" => Some(ep.season) == season,
-                "Selected" => self.checked.contains(&ep.id),
-                "Retry" => matches!(ep.state, JobState::Failed(_)),
-                _ => true,
-            };
-            if include
-                && ep.source.is_some()
-                && !matches!(ep.state, JobState::Running | JobState::Completed)
-            {
-                ep.state = JobState::Pending;
-                a.queue.add(ep.id.clone());
-            }
-        }
-        a.queue.enabled = true;
+        let scope = match scope {
+            "Current" => Scope::Current,
+            "Selected" => Scope::Selected(&self.checked),
+            "Season" => Scope::Season,
+            "Retry" => Scope::Retry,
+            "All" => Scope::All,
+            _ => return,
+        };
+        scheduler::enqueue(s, scope);
         self.persist();
         self.pump(cx);
         cx.notify();
@@ -242,39 +229,20 @@ impl Workspace {
             return;
         }
         let Some(s) = &mut self.series else { return };
-        if !s.snapshot.queue.enabled {
-            return;
-        }
-        let Some(Ok(settings)) = self.session.config.as_ref().map(|c| c.settings()) else {
-            s.snapshot.queue.enabled = false;
-            self.session.error = Some("Check your profile before starting the queue".into());
-            return;
+        let command = match scheduler::next(s, self.session.config.as_ref(), &self.local.speech) {
+            Ok(Some(c)) => c,
+            Ok(None) => return,
+            Err(e) => {
+                self.session.error = Some(tasks::message(&e));
+                return;
+            }
         };
-        let Some(id) = s.snapshot.queue.start_next() else {
-            return;
-        };
-        let Some(ep) = s.snapshot.episodes.iter_mut().find(|e| e.id == id) else {
-            return;
-        };
-        ep.state = JobState::Running;
-        let job = JobRequest {
-            speech: self.local.speech.clone(),
-            root: s.root.clone(),
-            episode: ep.clone(),
-            settings,
-        };
-        self.persist();
-        if self
-            .series
-            .as_ref()
-            .is_some_and(|s| s.snapshot.queue.enabled)
-        {
-            self.run(Command::Episode(Box::new(job)), cx);
-        }
+        self.run(command, cx);
         if self.active.is_none()
             && let Some(s) = &mut self.series
         {
-            s.snapshot.queue.recover();
+            scheduler::finish(s, None, true);
+            self.persist();
         }
     }
     pub(super) fn record(
@@ -283,28 +251,20 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let Some(s) = &mut self.series else { return };
-        let a = &mut s.snapshot;
-        let Some(ep) = a
-            .episodes
-            .iter_mut()
-            .find(|e| Some(&e.id) == a.queue.running.as_ref())
-        else {
-            return;
+        let revision = match scheduler::record(s, &job) {
+            Ok(n) => n,
+            Err(e) => {
+                self.session.error = Some(tasks::message(&e));
+                return;
+            }
         };
+        let a = &s.snapshot;
         let path = job.original;
         let result = job.translation;
-        ep.approximate = job.approximate;
-        let Some(out) = &result.outcome.output_path else {
-            self.session.error = Some("No output written".into());
-            return;
-        };
-        ep.output = out.strip_prefix(&s.root).ok().map(PathBuf::from);
-        ep.original = path.strip_prefix(&s.root).ok().map(PathBuf::from);
-        ep.state = JobState::Completed;
         if let Some(d) = self.tabs.background(&path) {
             d.translated(result);
         } else if a.current == a.queue.running && self.tabs.active_path().is_some() {
-            if ep.revision == 0
+            if revision == 0
                 && let Some(d) = &mut self.session.document
             {
                 d.translated(result);
@@ -316,22 +276,7 @@ impl Workspace {
     }
     pub(super) fn end_job(&mut self, cx: &mut Context<Self>) {
         let Some(s) = &mut self.series else { return };
-        let a = &mut s.snapshot;
-        if let Some(id) = a.queue.running.take()
-            && let Some(e) = a.episodes.iter_mut().find(|e| e.id == id)
-            && e.state == JobState::Running
-        {
-            if self.closing {
-                e.state = JobState::Pending;
-                a.queue.pending.push_front(id);
-            } else {
-                e.state = self
-                    .session
-                    .error
-                    .clone()
-                    .map_or(JobState::Cancelled, JobState::Failed);
-            }
-        }
+        scheduler::finish(s, self.session.error.clone(), self.closing);
         self.persist();
         self.pump(cx);
     }
@@ -628,19 +573,7 @@ impl Workspace {
     }
     pub(super) fn cancel_queue(&mut self, cx: &mut Context<Self>) {
         let Some(s) = &mut self.series else { return };
-        let a = &mut s.snapshot;
-        a.queue.enabled = false;
-        for e in &mut a.episodes {
-            if a.queue.pending.contains(&e.id) {
-                e.state = JobState::Cancelled;
-            }
-        }
-        a.queue.pending.clear();
-        if a.queue.running.is_some()
-            && let Some(job) = &mut self.active
-        {
-            job.cancel();
-        }
+        scheduler::cancel(s, self.active.as_mut());
         self.close_details(cx);
         self.persist();
         cx.notify();
