@@ -17,13 +17,16 @@ use subbake_runtime::{
 };
 
 mod reader;
+mod series;
 #[derive(Default)]
 struct Studio {
+    queue: series::Browser,
     reader: reader::Reader,
     config: Option<Configuration>,
     first: Option<PathBuf>,
     job: Option<(Active, Receiver<Update>)>,
     serial: u64,
+    preview: Option<(Active, Receiver<Update>)>,
     status: String,
     quitting: bool,
     help: bool,
@@ -54,13 +57,16 @@ pub fn run(first: Option<PathBuf>) -> io::Result<()> {
 }
 impl Studio {
     fn busy(&self) -> bool {
-        self.job.is_some()
+        self.job.is_some() || self.preview.is_some()
     }
     fn stop(&mut self) {
         self.quitting = true;
         self.cancel()
     }
     fn cancel(&mut self) {
+        if let Some((a, _)) = &mut self.preview {
+            a.cancel()
+        }
         if let Some((job, _)) = &mut self.job {
             job.cancel()
         }
@@ -80,12 +86,30 @@ impl Studio {
         }
     }
     fn poll(&mut self) {
+        if let Some((_, rx)) = &self.preview {
+            match rx.try_recv() {
+                Ok(Update::Finished(r)) => {
+                    self.preview = None;
+                    match r {
+                        Ok(o) => self.done(o),
+                        Err(e) => self.status = tasks::message(&e),
+                    }
+                }
+                Err(async_channel::TryRecvError::Closed) => self.preview = None,
+                _ => {}
+            }
+        }
         while let Some((job, rx)) = &mut self.job {
             match rx.try_recv() {
                 Ok(Update::Progress(p)) => job.progress = Some(p),
                 Err(async_channel::TryRecvError::Empty) => break,
                 result => {
+                    let elapsed = job.details().elapsed;
+                    let cancelled = job.cancelling;
                     self.job = None;
+                    if self.finish_episode(&result, elapsed, cancelled) {
+                        break;
+                    }
                     match result {
                         Ok(Update::Finished(Ok(out))) => self.done(out),
                         Ok(Update::Finished(Err(e))) => self.status = tasks::message(&e),
@@ -102,12 +126,22 @@ impl Studio {
         }
     }
     fn open(&mut self, path: PathBuf) {
-        self.start(Command::Open(path))
+        if path.is_file() && !subbake_app::inspection::is_supported_subtitle_path(&path) {
+            self.start(Command::Probe(tasks::MediaInput {
+                path,
+                episode: None,
+            }))
+        } else {
+            self.start(Command::Open(path))
+        }
     }
     fn done(&mut self, out: Outcome) {
         match out {
             Outcome::Config(c) => self.config = Some(*c),
-            Outcome::Opened(d) => self.reader.add(*d),
+            Outcome::Opened(d) => {
+                self.queue.visible = false;
+                self.reader.add(*d)
+            }
             Outcome::Translated(r) => {
                 self.status = format!(
                     "Translation complete · {}",
@@ -136,7 +170,16 @@ impl Studio {
                 t.doc.revised(k, c, q);
                 self.status = "Revision saved".into()
             }
-            Outcome::Series(s) => self.status = format!("{} episodes", s.snapshot.episodes.len()),
+            Outcome::Series(s) => self.attach(s),
+            Outcome::Tracks(i, v) => {
+                if v.is_empty() {
+                    self.status = "No usable media tracks".into()
+                } else {
+                    self.queue.tracks = Some((i, v));
+                    self.ask("Extract track #")
+                }
+            }
+            Outcome::Imported(d, coarse, i, t) => self.import(*d, coarse, i, t),
             _ => self.status = "Done".into(),
         }
     }
@@ -145,6 +188,7 @@ impl Studio {
         loop {
             let running = self.busy();
             self.poll();
+            self.pump();
             if self.quitting && !self.busy() {
                 return Ok(());
             }
@@ -168,6 +212,8 @@ impl Studio {
     fn submit(&mut self, p: &str, v: String) {
         match p {
             "Open" => self.open(v.into()),
+            "Extract track #" => self.extract(&v),
+            "Source #" => self.source(&v),
             _ => self.reader_submit(p, v),
         }
     }
@@ -207,6 +253,8 @@ impl Studio {
             K::F(1) | K::Char('?') => self.help = true,
             K::Char('o') => self.ask("Open"),
             K::Char('x') => self.cancel(),
+            K::F(6) if self.queue.series.is_some() => self.queue.visible = !self.queue.visible,
+            _ if self.queue.visible => self.queue_key(k.code),
             _ => self.reader_key(k.code),
         }
     }
@@ -259,10 +307,15 @@ impl Studio {
         }
     }
     fn body(&self, f: &mut Frame, a: Rect) {
-        self.reader.draw(f, a)
+        if !self
+            .queue
+            .draw(f, a, self.job.as_ref().map(|j| j.0.details()), self.prompt)
+        {
+            self.reader.draw(f, a)
+        }
     }
 }
-const HELP: &str = "o Open file or folder   [ ] Tabs   w Close   / Find   n Next issue   F5 Translate   d Destination   F2 Edit translation   u Undo   r Redo   x Cancel task   Esc Dismiss input   q Quit";
+const HELP: &str = "F6 Episodes · Enter Preview · s Source · F5 Current · a All · S Season · Space Mark · m Marked · p Pause/resume · X Cancel queue · R Retry · + Prioritize\no Open file or folder   [ ] Tabs   w Close   / Find   n Next issue   F5 Translate   d Destination   F2 Edit translation   u Undo   r Redo   x Cancel task   Esc Dismiss input   q Quit";
 pub(crate) fn progress(a: &Active) -> String {
     let d = a.details();
     let p = a

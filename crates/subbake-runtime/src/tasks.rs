@@ -35,6 +35,7 @@ pub enum Command {
     ),
     Load,
     Episode(Box<subbake_app::workspace::JobRequest>),
+    Preview(PathBuf, Option<PathBuf>),
     Open(PathBuf),
     Translate(Box<TranslationRequest>),
     Save(PathBuf, Box<SettingsEdit>),
@@ -79,7 +80,7 @@ impl Command {
             Self::Media(..) => "Transcribing",
             Self::Load => "Loading settings",
             Self::Episode(_) => "Processing episode",
-            Self::Open(_) => "Checking subtitles",
+            Self::Preview(..) | Self::Open(_) => "Checking subtitles",
             Self::Translate(_) => "Translating",
             Self::Save(..) => "Saving settings",
             Self::Reveal(_) => "Unlocking keyring",
@@ -146,6 +147,15 @@ impl Command {
                 Ok(Outcome::Config(Box::new(Configuration::new(path, file))))
             }
             Self::Episode(job) => Ok(Outcome::Episode(Box::new(job.run(cx)?))),
+            Self::Preview(path, output) => {
+                let Outcome::Opened(mut d) = Command::Open(path).execute(cx)? else {
+                    return Err(AppError::invalid_input("Expected subtitle"));
+                };
+                if let Some(path) = output {
+                    d.load_output(&path, true)?
+                }
+                Ok(Outcome::Opened(d))
+            }
             Self::Open(path) if path.is_dir() => Ok(Outcome::Series(Box::new(
                 subbake_app::workspace::Workspace::open(&path, cx)?,
             ))),
