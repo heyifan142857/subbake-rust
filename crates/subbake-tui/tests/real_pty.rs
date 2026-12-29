@@ -889,3 +889,47 @@ fn count_subslice(haystack: &[u8], needle: &[u8]) -> usize {
         .filter(|window| *window == needle)
         .count()
 }
+
+#[test]
+fn studio_pty() {
+    const STUDIO: &str = "SUBBAKE_STUDIO_PTY_FIXTURE";
+    if let Some(path) = std::env::var_os(STUDIO) {
+        subbake_tui::studio::run(Some(path.into())).expect("Studio");
+        return;
+    }
+    let dir = unique_test_dir();
+    let path = dir.path().join("studio.srt");
+    std::fs::write(&path, "1\n00:00:01,000 --> 00:00:04,000\nStudioFixture\n").expect("write");
+    let pair = native_pty_system()
+        .openpty(PtySize {
+            rows: 27,
+            cols: 108,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .expect("pty");
+    let mut cmd = CommandBuilder::new(std::env::current_exe().expect("test binary"));
+    cmd.args(["--exact", "studio_pty", "--nocapture", "--test-threads=1"]);
+    cmd.cwd(dir.path());
+    cmd.env("XDG_CONFIG_HOME", dir.path());
+    cmd.env(STUDIO, &path);
+    let mut child = pair.slave.spawn_command(cmd).expect("spawn");
+    drop(pair.slave);
+    let transcript = Arc::new(Transcript::default());
+    let writer = Arc::new(Mutex::new(pair.master.take_writer().expect("writer")));
+    let reader = spawn_terminal_emulator(
+        pair.master.try_clone_reader().expect("reader"),
+        writer.clone(),
+        transcript.clone(),
+    );
+    wait_for_output(&transcript, b"StudioFixture", STEP_TIMEOUT);
+    send(&writer, b"?");
+    wait_for_output(&transcript, b"Shortcuts", STEP_TIMEOUT);
+    send(&writer, b" q");
+    assert!(wait_for_child(&mut child, &transcript).success());
+    drop(writer);
+    drop(pair.master);
+    reader.join().expect("reader");
+    assert!(transcript_contains(&transcript, ALT_SCREEN_LEAVE));
+    assert!(transcript_contains(&transcript, CURSOR_SHOW));
+}

@@ -41,15 +41,7 @@ pub fn run<T: Send>(
                         Paragraph::new("SubBake   ·   Translation     q / Ctrl+C Cancel").bold(),
                         head,
                     );
-                    let ratio = a
-                        .progress
-                        .as_ref()
-                        .and_then(|p| {
-                            p.total
-                                .filter(|n| *n > 0)
-                                .map(|n| p.current.min(n) as f64 / n as f64)
-                        })
-                        .unwrap_or_default();
+                    let ratio = crate::studio::ratio(&a);
                     f.render_widget(
                         LineGauge::default()
                             .ratio(ratio)

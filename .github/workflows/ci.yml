@@ -73,3 +73,10 @@ jobs:
 
       - name: Check CLI without the interactive agent
         run: cargo check -p subbake-cli --all-targets --no-default-features
+
+      - name: Verify interactive dependency boundaries
+        run: |
+          cargo tree --locked -p subbake-agent -p subbake-runtime -e normal --prefix none > shared.tree
+          cargo tree --locked -p subbake-cli --no-default-features -e normal --prefix none > lean.tree
+          if grep -E '^(gpui|ratatui|crossterm|subbake-tui) ' shared.tree lean.tree; then exit 1; fi
+          if grep -E '^subbake-(agent|runtime) ' lean.tree; then exit 1; fi

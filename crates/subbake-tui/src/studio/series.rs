@@ -123,6 +123,7 @@ impl Studio {
             .position(|e| Some(&e.id) == s.snapshot.current.as_ref())
             .unwrap_or(0);
         self.reader = Default::default();
+        self.chat = Default::default();
         self.queue = Browser {
             series: Some(s),
             visible: true,
@@ -151,7 +152,11 @@ impl Studio {
             Ok(Some(c)) => {
                 self.start(c);
                 if self.job.is_none() {
-                    scheduler::finish(self.queue.series.as_mut().unwrap(), None, true);
+                    scheduler::finish(
+                        self.queue.series.as_mut().expect("attached series"),
+                        None,
+                        true,
+                    );
                     self.persist()
                 }
             }
@@ -205,7 +210,7 @@ impl Studio {
             K::Down | K::Char('j') => self.queue.at = (self.queue.at + 1).min(a.episodes.len() - 1),
             K::Up | K::Char('k') => self.queue.at = self.queue.at.saturating_sub(1),
             K::Enter => {
-                if let Some(p) = e.original.as_ref().or_else(|| match &e.source {
+                if let Some(p) = e.original.as_ref().or(match &e.source {
                     Some(Source::Subtitle(p)) => Some(p),
                     _ => None,
                 }) {

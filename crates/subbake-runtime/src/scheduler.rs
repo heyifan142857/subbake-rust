@@ -139,7 +139,7 @@ fn selected_work_is_exclusive_and_recovers_on_exit() {
     let mut s = Workspace::open(root.path(), &Default::default()).expect("scan");
     let config = Configuration::new(
         root.path().join("config.toml"),
-        subbake_app::configuration::ConfigFile::parse("version = 4").unwrap(),
+        subbake_app::configuration::ConfigFile::parse("version = 4").expect("configuration"),
     );
     let ids = BTreeSet::from(["S01E01".into(), "S01E03".into()]);
     enqueue(&mut s, Scope::Selected(&ids));

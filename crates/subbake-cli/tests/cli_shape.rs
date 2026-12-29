@@ -5,11 +5,13 @@ fn cli_exposes_redesigned_commands() {
     #[cfg(feature = "agent")]
     {
         assert!(names.contains(&"agent"));
+        assert!(names.contains(&"tui"));
         assert!(names.contains(&"resume"));
     }
     #[cfg(not(feature = "agent"))]
     {
         assert!(!names.contains(&"agent"));
+        assert!(!names.contains(&"tui"));
         assert!(!names.contains(&"resume"));
     }
     assert!(names.contains(&"translate"));
@@ -302,4 +304,34 @@ fn scripted_qa_keeps_stdout_machine_readable_without_a_terminal() {
     assert!(run.status.success(), "{:?}", run);
     assert!(!run.stdout.contains(&0x1b));
     let _: serde_json::Value = serde_json::from_slice(&run.stdout).expect("one JSON result");
+}
+
+#[cfg(feature = "agent")]
+#[test]
+fn studio_does_not_take_over_pipes_or_json() {
+    let dir = tempfile::tempdir().expect("temp");
+    for args in [
+        vec!["tui"],
+        vec!["translate", "cue.srt", "--tui"],
+        vec!["batch", ".", "--tui", "--json"],
+    ] {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_sbake"))
+            .env("XDG_CONFIG_HOME", dir.path())
+            .current_dir(dir.path())
+            .args(&args)
+            .output()
+            .expect("CLI");
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        assert!(!output.stderr.windows(8).any(|w| w == b"\x1b[?1049h"));
+        let message = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            message.contains(if args.contains(&"--json") {
+                "--json"
+            } else {
+                "interactive terminal"
+            }),
+            "{message}"
+        );
+    }
 }

@@ -3,6 +3,8 @@
 This guide describes the current Rust CLI. SubBake is an independent codebase;
 older Python command shapes are not authoritative.
 
+See [Terminal Studio](terminal-studio.md) for `sbake tui [PATH]` and the optional `--tui` monitor for translate and batch.
+
 ## What SubBake does
 
 SubBake has five primary workflows:

@@ -184,7 +184,7 @@ pub fn attach_context(
         let path = &doc.input.document.path;
         text.push_str(&format!(
             "\nAttached file: {}",
-            path.strip_prefix(&root).unwrap_or(path).display()
+            path.strip_prefix(root).unwrap_or(path).display()
         ));
         if let Some(i) = selected
             && let Some(cue) = doc.input.document.segments.get(i)

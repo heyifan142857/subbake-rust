@@ -181,6 +181,10 @@ impl Studio {
                 self.reader.at = self.reader.at.saturating_sub(1)
             }
             K::Char('d') => self.ask("Destination"),
+            K::F(5) if self.queue.series.is_some() => {
+                self.queue.visible = true;
+                self.status = "Select an episode and press F5 to queue it".into()
+            }
             K::F(5) => {
                 let Some(c) = &self.config else {
                     self.status = "Check configuration".into();

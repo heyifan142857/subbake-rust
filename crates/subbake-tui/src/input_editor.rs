@@ -45,6 +45,11 @@ impl InputEditor {
         self.scroll = 0;
     }
 
+    pub(crate) fn paste(&mut self, value: &str) {
+        self.text.insert_str(self.cursor, value);
+        self.cursor += value.len();
+        self.preferred_column = None;
+    }
     pub(crate) fn insert_char(&mut self, character: char) {
         self.text.insert(self.cursor, character);
         self.cursor += character.len_utf8();

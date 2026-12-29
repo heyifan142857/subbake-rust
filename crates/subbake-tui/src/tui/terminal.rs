@@ -13,6 +13,7 @@ pub(crate) struct TerminalSessionGuard {
     active: bool,
     keyboard_enhancement: bool,
     alternate_screen: bool,
+    paste: bool,
 }
 
 impl TerminalSessionGuard {
@@ -31,6 +32,7 @@ impl TerminalSessionGuard {
             active: true,
             keyboard_enhancement,
             alternate_screen: false,
+            paste: false,
         })
     }
 
@@ -50,11 +52,20 @@ impl TerminalSessionGuard {
         Ok(())
     }
 
+    pub(crate) fn enable_paste(&mut self) -> io::Result<()> {
+        io::stdout().execute(crossterm::event::EnableBracketedPaste)?;
+        self.paste = true;
+        Ok(())
+    }
     pub(crate) fn restore(&mut self) -> io::Result<()> {
         if !self.active {
             return Ok(());
         }
         self.active = false;
+        if self.paste {
+            let _ = io::stdout().execute(crossterm::event::DisableBracketedPaste);
+        }
+        let _ = io::stdout().execute(crossterm::cursor::Show);
         let screen_result = self.leave_alternate_screen();
         let keyboard_result = if self.keyboard_enhancement {
             io::stdout()

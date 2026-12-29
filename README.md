@@ -118,8 +118,11 @@ sbake batch ./subtitles --target-lang Chinese
 | 入口 | 命令 | 适合场景 | 详细文档 |
 | --- | --- | --- | --- |
 | 命令行 CLI | `sbake <COMMAND>` | 单文件/批量处理、脚本与自动化 | [CLI 使用文档](docs/usage.md) |
+| 全屏 TUI | `sbake tui [文件或目录]` | 字幕对照、质检、剧集队列与 Agent 审批 | [终端工作台](docs/terminal-studio.md) |
 | 终端 Agent | `sbake` 或 `sbake agent` | 对话式交互、计划审批、会话恢复与撤销 | [终端 Agent](docs/usage.md#interactive-agent) |
 | 桌面端 Studio | `sbake-gui` | 字幕预览与校对、剧集队列、模型与 Agent 管理 | [桌面端文档](docs/desktop.md) |
+
+`sbake translate movie.srt --tui` 和 `sbake batch ./season --tui` 可以单独显示实时进度。脚本和 JSON 输出请省略 `--tui`。
 
 `translate` 只处理字幕、文本文件或媒体中的字幕轨，不会隐式转写语音；需要语音识别时请使用 `transcribe` 或 `pipeline`。
 
@@ -130,6 +133,8 @@ sbake batch ./subtitles --target-lang Chinese
 | [subbake-core](crates/subbake-core) | 字幕片段、人物与术语上下文、进度状态和输出校验 |
 | [subbake-app](crates/subbake-app) | 组织应用层用例，供不同入口调用 |
 | [subbake-adapters](crates/subbake-adapters) | 接入模型服务、文件存储与媒体工具 |
+| [subbake-runtime](crates/subbake-runtime) | 桌面端与终端共享的文档、进度、队列调度和 Agent 会话执行 |
+| [subbake-tui](crates/subbake-tui) | 终端 Agent 与全屏工作台 |
 | [subbake-agent](crates/subbake-agent) | 交互式任务规划、操作确认、会话恢复与撤销 |
 | [subbake-cli](crates/subbake-cli) / [subbake-desktop](crates/subbake-desktop) | 命令行入口与 GPUI 桌面界面 |
 

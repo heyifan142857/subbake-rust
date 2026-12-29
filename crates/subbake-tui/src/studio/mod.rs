@@ -43,6 +43,7 @@ pub fn run(first: Option<PathBuf>) -> io::Result<()> {
     }
     let mut guard = TerminalSessionGuard::enter()?;
     guard.enter_alternate_screen()?;
+    guard.enable_paste()?;
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
     let mut app = Studio {
         first,
@@ -153,6 +154,20 @@ impl Studio {
             }
             Outcome::Connected(msg, _) => self.status = msg,
             Outcome::Opened(d) => {
+                if self.queue.series.as_ref().is_some_and(|s| {
+                    !d.input
+                        .document
+                        .path
+                        .canonicalize()
+                        .is_ok_and(|p| p.starts_with(&s.root))
+                }) {
+                    self.queue = Default::default();
+                    self.reader = Default::default();
+                    self.chat = Default::default();
+                    if let Some(c) = &mut self.config {
+                        c.select_profile(c.file.default_profile.clone())
+                    }
+                }
                 self.queue.visible = false;
                 self.reader.add(*d)
             }
@@ -210,12 +225,12 @@ impl Studio {
                 t.draw(|f| self.draw(f))?;
             }
             dirty = event::poll(Duration::from_millis(if self.busy() { 80 } else { 400 }))?;
-            if dirty
-                && let Event::Key(key) = event::read()?
-                && key.kind != KeyEventKind::Release
-                && !self.quitting
-            {
-                self.key(key)
+            if dirty && !self.quitting {
+                match event::read()? {
+                    Event::Key(key) if key.kind != KeyEventKind::Release => self.key(key),
+                    Event::Paste(text) if self.prompt.is_some() => self.input.paste(&text),
+                    _ => {}
+                }
             }
         }
     }
@@ -267,6 +282,14 @@ impl Studio {
         }
         match k.code {
             K::Char('q') => self.stop(),
+            K::Char('j') if k.modifiers.contains(M::CONTROL) => {
+                self.chat.visible = !self.chat.visible
+            }
+            K::Char('o') if k.modifiers.contains(M::CONTROL) => self.ask("Open"),
+            K::Char('b') if k.modifiers.contains(M::CONTROL) && self.queue.series.is_some() => {
+                self.chat.visible = false;
+                self.queue.visible = !self.queue.visible
+            }
             K::F(3) => self.options.show = !self.options.show,
             K::Char(':') => self.ask("Command"),
             K::Esc if self.options.show => self.options.show = false,
@@ -283,11 +306,18 @@ impl Studio {
         }
     }
     fn draw(&mut self, f: &mut Frame) {
+        let height = if matches!(self.prompt, Some("Agent" | "Edit")) {
+            self.input
+                .desired_height(f.area().width.saturating_sub(10).max(1))
+                .clamp(1, 5)
+        } else {
+            1
+        };
         let [bar, body, status, line] = Layout::vertical([
             Constraint::Length(1),
             Constraint::Min(0),
             Constraint::Length(1),
-            Constraint::Length(1),
+            Constraint::Length(height),
         ])
         .areas(f.area());
         f.render_widget(
@@ -324,9 +354,25 @@ impl Studio {
         let info = if let Some((a, _)) = &self.job {
             progress(a)
         } else {
-            self.status.clone()
+            if self.config.is_none() && self.status.is_empty() {
+                "Preview only · Fix configuration and :reload".into()
+            } else {
+                self.status.clone()
+            }
         };
-        f.render_widget(Paragraph::new(info).yellow(), status);
+        if let Some((job, _)) = &self.job {
+            let [meter, numbers] =
+                Layout::horizontal([Constraint::Percentage(20), Constraint::Min(0)]).areas(status);
+            f.render_widget(
+                ratatui::widgets::LineGauge::default()
+                    .ratio(ratio(job))
+                    .filled_style(Style::default().yellow()),
+                meter,
+            );
+            f.render_widget(Paragraph::new(info), numbers)
+        } else {
+            f.render_widget(Paragraph::new(info).yellow(), status)
+        }
         if let Some(p) = self.prompt {
             let [label, field] =
                 Layout::horizontal([Constraint::Length(p.len() as u16 + 3), Constraint::Min(0)])
@@ -334,9 +380,12 @@ impl Studio {
             f.render_widget(Paragraph::new(format!("{p} > ")), label);
             if field.width > 1 && field.height > 0 {
                 let w = field.width - 1;
-                let text = self.input.visible_lines(w, 1).join("");
+                let text = self.input.visible_lines(w, field.height).join("\n");
                 f.render_widget(Paragraph::new(text), field);
-                f.set_cursor_position((field.x + self.input.cursor_position(w).0.min(w), field.y));
+                f.set_cursor_position((
+                    field.x + self.input.cursor_position(w).0.min(w),
+                    field.y + self.input.cursor_position(w).1.min(field.height - 1),
+                ));
             }
         } else {
             f.render_widget(
@@ -360,6 +409,19 @@ impl Studio {
     }
 }
 const HELP: &str = "F3 Settings · : Command · F4 Agent · i Compose · @cue @Issues @Glossary @S01E01 · /new /history /resume ID /undo · Y Approve · N Reject\nF6 Episodes · Enter Preview · s Source · F5 Current · a All · S Season · Space Mark · m Marked · p Pause/resume · X Cancel queue · R Retry · + Prioritize\no Open file or folder   [ ] Tabs   w Close   / Find   n Next issue   F5 Translate   d Destination   F2 Edit translation   u Undo   r Redo   x Cancel task   Esc Dismiss input   q Quit";
+pub(crate) fn ratio(a: &Active) -> f64 {
+    a.progress
+        .as_ref()
+        .and_then(|p| {
+            let (n, total) = if let Some(t) = &p.translation {
+                (t.segments_completed, t.segments_total)
+            } else {
+                (p.current, p.total?)
+            };
+            (total > 0).then(|| n.min(total) as f64 / total as f64)
+        })
+        .unwrap_or_default()
+}
 pub(crate) fn progress(a: &Active) -> String {
     let d = a.details();
     let p = a
@@ -384,3 +446,6 @@ pub(crate) fn progress(a: &Active) -> String {
         d.speed.unwrap_or_default()
     )
 }
+
+#[cfg(test)]
+mod tests;
