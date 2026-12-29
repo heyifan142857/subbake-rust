@@ -16,8 +16,10 @@ use subbake_runtime::{
     tasks::{self, Active, Command, Outcome, Update},
 };
 
+mod reader;
 #[derive(Default)]
 struct Studio {
+    reader: reader::Reader,
     config: Option<Configuration>,
     first: Option<PathBuf>,
     job: Option<(Active, Receiver<Update>)>,
@@ -105,8 +107,34 @@ impl Studio {
     fn done(&mut self, out: Outcome) {
         match out {
             Outcome::Config(c) => self.config = Some(*c),
-            Outcome::Opened(d) => {
-                self.status = format!("{} subtitles", d.input.document.segments.len())
+            Outcome::Opened(d) => self.reader.add(*d),
+            Outcome::Translated(r) => {
+                self.status = format!(
+                    "Translation complete · {}",
+                    r.outcome
+                        .output_path
+                        .as_deref()
+                        .unwrap_or(std::path::Path::new(""))
+                        .display()
+                );
+                self.reader.tab().doc.translated(*r)
+            }
+            Outcome::Confirm(r) => {
+                self.status = format!(
+                    "File exists · {}",
+                    r.output_path
+                        .as_deref()
+                        .unwrap_or(std::path::Path::new(""))
+                        .display()
+                );
+                self.reader.pending = Some(r);
+                self.ask("Type OVERWRITE")
+            }
+            Outcome::Revised(k, c, q) => {
+                let t = self.reader.tab();
+                t.row = c.index;
+                t.doc.revised(k, c, q);
+                self.status = "Revision saved".into()
             }
             Outcome::Series(s) => self.status = format!("{} episodes", s.snapshot.episodes.len()),
             _ => self.status = "Done".into(),
@@ -140,7 +168,7 @@ impl Studio {
     fn submit(&mut self, p: &str, v: String) {
         match p {
             "Open" => self.open(v.into()),
-            _ => self.status = "Unknown command".into(),
+            _ => self.reader_submit(p, v),
         }
     }
     fn key(&mut self, k: KeyEvent) {
@@ -179,7 +207,7 @@ impl Studio {
             K::F(1) | K::Char('?') => self.help = true,
             K::Char('o') => self.ask("Open"),
             K::Char('x') => self.cancel(),
-            _ => {}
+            _ => self.reader_key(k.code),
         }
     }
     fn draw(&mut self, f: &mut Frame) {
@@ -225,19 +253,16 @@ impl Studio {
             }
         } else {
             f.render_widget(
-                Paragraph::new(" x Cancel task   Ctrl+C Cancel / exit").dim(),
+                Paragraph::new(" ↑↓ Navigate   / Find   n Issue   F5 Translate   F2 Edit   x Cancel task   Ctrl+C Cancel / exit").dim(),
                 line,
             )
         }
     }
     fn body(&self, f: &mut Frame, a: Rect) {
-        f.render_widget(
-            Paragraph::new("\n\n  Press o to open a subtitle or series folder.").centered(),
-            a,
-        )
+        self.reader.draw(f, a)
     }
 }
-const HELP: &str = "o Open file or folder   x Cancel task   Esc Dismiss input   q Quit";
+const HELP: &str = "o Open file or folder   [ ] Tabs   w Close   / Find   n Next issue   F5 Translate   d Destination   F2 Edit translation   u Undo   r Redo   x Cancel task   Esc Dismiss input   q Quit";
 pub(crate) fn progress(a: &Active) -> String {
     let d = a.details();
     let p = a

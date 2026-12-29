@@ -197,3 +197,32 @@ impl Session {
         self.pending = None;
     }
 }
+
+impl Document {
+    pub fn revised(
+        &mut self,
+        kind: EditKind,
+        change: Change,
+        quality: subbake_app::inspection::QualityReport,
+    ) {
+        let d = self;
+        let index = change.index;
+        let text = if kind == EditKind::Undo {
+            &change.before
+        } else {
+            &change.after
+        };
+        if let Some(r) = &mut d.result
+            && let Some(pair) = &mut r.comparison
+        {
+            pair.translated[index].text.clone_from(text);
+            r.outcome.quality = Some(quality);
+        } else if let (Some(saved), Some(pair)) = (&mut d.saved, &mut d.restored) {
+            pair.translated[index].text.clone_from(text);
+            saved.document.segments[index].text.clone_from(text);
+            saved.quality = quality;
+        }
+        d.refresh_flags();
+        d.history.record(kind, change);
+    }
+}

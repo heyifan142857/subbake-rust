@@ -168,18 +168,7 @@ impl Workspace {
         } else {
             change.after.clone()
         };
-        if let Some(r) = &mut d.result
-            && let Some(pair) = &mut r.comparison
-        {
-            pair.translated[index].text.clone_from(&text);
-            r.outcome.quality = Some(quality);
-        } else if let (Some(saved), Some(pair)) = (&mut d.saved, &mut d.restored) {
-            pair.translated[index].text.clone_from(&text);
-            saved.document.segments[index].text.clone_from(&text);
-            saved.quality = quality;
-        }
-        d.refresh_flags();
-        d.history.record(kind, change);
+        d.revised(kind, change, quality);
         self.selected = Some(index);
         p.index = index;
         if kind != EditKind::Change {
