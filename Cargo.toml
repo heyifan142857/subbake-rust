@@ -3,6 +3,7 @@ members = [
   "crates/subbake-core",
   "crates/subbake-adapters",
   "crates/subbake-agent",
+  "crates/subbake-tui",
   "crates/subbake-app",
   "crates/subbake-cli",
   "crates/subbake-desktop",
@@ -12,6 +13,7 @@ default-members = [
   "crates/subbake-core",
   "crates/subbake-adapters",
   "crates/subbake-agent",
+  "crates/subbake-tui",
   "crates/subbake-app",
   "crates/subbake-cli",
 ]

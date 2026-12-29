@@ -101,7 +101,7 @@ impl AgentEvent {
         EventTag::parse(&self.kind)
     }
 
-    pub(crate) fn from_kind(event: &EventKind) -> Self {
+    pub fn from_kind(event: &EventKind) -> Self {
         let (kind, text, data) = match event {
             EventKind::User { text } => ("user", text.clone(), serde_json::json!({})),
             EventKind::Assistant { text } => ("assistant", text.clone(), serde_json::json!({})),
@@ -674,7 +674,7 @@ fn reject_symlink_or_non_file(path: &Path) -> AgentResult<()> {
 // Helpers
 // ---------------------------------------------------------------------------
 
-pub(crate) fn iso_now() -> String {
+pub fn iso_now() -> String {
     // Rough ISO-8601 UTC timestamp without pulling in chrono.
     let d = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

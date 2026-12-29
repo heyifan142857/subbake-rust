@@ -5894,18 +5894,13 @@ dependencies = [
 name = "subbake-agent"
 version = "0.2.0-alpha.2"
 dependencies = [
- "crossterm",
- "portable-pty",
  "proptest",
- "ratatui",
  "serde",
  "serde_json",
  "subbake-adapters",
  "subbake-core",
  "tempfile",
  "thiserror 2.0.18",
- "unicode-segmentation",
- "vt100",
 ]
 
 [[package]]
@@ -5932,6 +5927,7 @@ dependencies = [
  "subbake-agent",
  "subbake-app",
  "subbake-core",
+ "subbake-tui",
  "tempfile",
  "thiserror 2.0.18",
 ]
@@ -5960,6 +5956,23 @@ dependencies = [
  "serde_json",
  "subbake-agent",
  "subbake-app",
+ "tempfile",
+ "unicode-segmentation",
+ "vt100",
+]
+
+[[package]]
+name = "subbake-tui"
+version = "0.2.0-alpha.2"
+dependencies = [
+ "crossterm",
+ "portable-pty",
+ "ratatui",
+ "serde",
+ "serde_json",
+ "subbake-adapters",
+ "subbake-agent",
+ "subbake-core",
  "tempfile",
  "unicode-segmentation",
  "vt100",

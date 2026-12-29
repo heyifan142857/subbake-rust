@@ -11,8 +11,9 @@ use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use subbake_agent::{
     AgentError, AgentResult, ApprovalKind, ApprovalPrompt, CancellationGuard, CancellationToken,
     ConfigEditorSnapshot, ConfigFieldId, ConfigFieldView, EngineObserver, ProfileChoice,
-    StartupInfo, SubBakeTui, TuiAction, TuiInteraction, TuiObserver, TurnSteering,
+    TurnSteering,
 };
+use subbake_tui::{StartupInfo, SubBakeTui, TuiAction, TuiInteraction, TuiObserver};
 
 const CHILD_ENV: &str = "SUBBAKE_REAL_PTY_CHILD";
 const ACTION_LOG_ENV: &str = "SUBBAKE_REAL_PTY_ACTION_LOG";

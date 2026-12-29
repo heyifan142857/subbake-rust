@@ -30,12 +30,12 @@ use ratatui::{Terminal, TerminalOptions, Viewport};
 use crate::engine::{ApprovalPrompt, SessionChoice};
 use crate::error::AgentResult;
 use crate::input_editor::InputEditor;
-use crate::steering::TurnSteering;
 use crate::tui_state::{
     APPROVAL_OPTIONS, ConfigEditorState, EmptyModeChoice, InputMode, InteractionState,
     SessionPicker, TuiPicker, VerticalNavigation, empty_mode_choice, history_down, history_up,
     vertical_navigation,
 };
+use subbake_agent::TurnSteering;
 use subbake_core::{CancellationGuard, CancellationToken};
 use subbake_core::{ProgressEvent, TaskState};
 

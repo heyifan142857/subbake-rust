@@ -6,9 +6,9 @@ use subbake_adapters::{
 use subbake_agent::event::EventKind;
 use subbake_agent::{
     AgentActionKind, AgentEngine, AgentError, AgentResult, AgentRuntimePolicy, ApprovalKind,
-    CommandDecision, ConfigApplyAfter, ConfigChange, PlanDecision, StartupInfo, SubBakeTui,
-    TuiAction, TuiInteraction, is_known_slash_command,
+    CommandDecision, ConfigChange, PlanDecision, is_known_slash_command,
 };
+use subbake_tui::{ConfigApplyAfter, StartupInfo, SubBakeTui, TuiAction, TuiInteraction};
 
 use crate::CliResult;
 use crate::args::AgentArgs;
@@ -451,9 +451,10 @@ fn display_config_path(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
+    use subbake_tui::ConfigApplyAfter;
 
     use super::{build_agent_decision_backend, prepare_config_action, session_config_path};
-    use subbake_agent::{AgentEngine, ConfigApplyAfter, ConfigChange, ConfigFieldId};
+    use subbake_agent::{AgentEngine, ConfigChange, ConfigFieldId};
 
     #[test]
     fn invalid_profile_backend_fails_instead_of_falling_back_to_mock() {

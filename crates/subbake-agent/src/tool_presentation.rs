@@ -6,16 +6,16 @@ use subbake_core::AgentToolOutcome;
 use crate::tools::{ToolExecutor, find_tool_handler};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ToolActivityText {
-    pub(crate) headline: String,
-    pub(crate) detail: Option<String>,
+pub struct ToolActivityText {
+    pub headline: String,
+    pub detail: Option<String>,
 }
 
-pub(crate) fn running_activity(name: &str, arguments: &JsonValue) -> ToolActivityText {
+pub fn running_activity(name: &str, arguments: &JsonValue) -> ToolActivityText {
     activity_text(name, arguments, ActivityPhase::Running, None, None)
 }
 
-pub(crate) fn completed_activity(
+pub fn completed_activity(
     name: &str,
     arguments: &JsonValue,
     outcome: &AgentToolOutcome,
@@ -30,13 +30,13 @@ pub(crate) fn completed_activity(
     )
 }
 
-pub(crate) fn failed_activity(name: &str, arguments: &JsonValue, error: &str) -> ToolActivityText {
+pub fn failed_activity(name: &str, arguments: &JsonValue, error: &str) -> ToolActivityText {
     let mut text = activity_text(name, arguments, ActivityPhase::Failed, None, None);
     text.detail = Some(one_line(error, 160));
     text
 }
 
-pub(crate) fn cancelled_activity(
+pub fn cancelled_activity(
     name: &str,
     arguments: &JsonValue,
     elapsed: Duration,

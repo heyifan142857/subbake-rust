@@ -121,13 +121,13 @@ pub struct ApprovalPrompt {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct SlashCommandSpec {
+pub struct SlashCommandSpec {
     pub command: &'static str,
     pub description: &'static str,
     pub suggest: bool,
 }
 
-pub(crate) const SLASH_COMMAND_SPECS: &[SlashCommandSpec] = &[
+pub const SLASH_COMMAND_SPECS: &[SlashCommandSpec] = &[
     SlashCommandSpec {
         command: "/help",
         description: "show commands",
