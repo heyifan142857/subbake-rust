@@ -16,10 +16,12 @@ use subbake_runtime::{
     tasks::{self, Active, Command, Outcome, Update},
 };
 
+mod chat;
 mod reader;
 mod series;
 #[derive(Default)]
 struct Studio {
+    chat: chat::Chat,
     queue: series::Browser,
     reader: reader::Reader,
     config: Option<Configuration>,
@@ -57,13 +59,14 @@ pub fn run(first: Option<PathBuf>) -> io::Result<()> {
 }
 impl Studio {
     fn busy(&self) -> bool {
-        self.job.is_some() || self.preview.is_some()
+        self.job.is_some() || self.preview.is_some() || self.chat.working()
     }
     fn stop(&mut self) {
         self.quitting = true;
         self.cancel()
     }
     fn cancel(&mut self) {
+        self.chat.cancel();
         if let Some((a, _)) = &mut self.preview {
             a.cancel()
         }
@@ -86,6 +89,7 @@ impl Studio {
         }
     }
     fn poll(&mut self) {
+        self.chat.poll();
         if let Some((_, rx)) = &self.preview {
             match rx.try_recv() {
                 Ok(Update::Finished(r)) => {
@@ -212,6 +216,7 @@ impl Studio {
     fn submit(&mut self, p: &str, v: String) {
         match p {
             "Open" => self.open(v.into()),
+            "Agent" => self.send(v),
             "Extract track #" => self.extract(&v),
             "Source #" => self.source(&v),
             _ => self.reader_submit(p, v),
@@ -229,6 +234,7 @@ impl Studio {
         if let Some(p) = self.prompt {
             match k.code {
                 K::Esc => self.prompt = None,
+                K::Enter if k.modifiers.contains(M::ALT) => self.input.insert_newline(),
                 K::Enter => {
                     self.prompt = None;
                     let v = self.input.take();
@@ -250,6 +256,9 @@ impl Studio {
         }
         match k.code {
             K::Char('q') => self.stop(),
+            K::F(4) => self.chat.visible = !self.chat.visible,
+            K::Char('x') if self.chat.working() => self.chat.cancel(),
+            _ if self.chat.visible => self.chat_key(k.code),
             K::F(1) | K::Char('?') => self.help = true,
             K::Char('o') => self.ask("Open"),
             K::Char('x') => self.cancel(),
@@ -267,9 +276,11 @@ impl Studio {
         ])
         .areas(f.area());
         f.render_widget(
-            Paragraph::new("  SubBake   /   Studio       o Open   ? Help   q Quit")
-                .black()
-                .bg(Color::LightYellow),
+            Paragraph::new(
+                "  SubBake   /   Studio       o Open   F4 Agent   F6 Queue   ? Help   q Quit",
+            )
+            .black()
+            .bg(Color::LightYellow),
             bar,
         );
         if self.help {
@@ -280,7 +291,19 @@ impl Studio {
                 body,
             )
         } else {
-            self.body(f, body)
+            if self.chat.visible {
+                if body.width >= 106 {
+                    let [l, r] =
+                        Layout::horizontal([Constraint::Min(48), Constraint::Percentage(42)])
+                            .areas(body);
+                    self.body(f, l);
+                    self.chat.draw(f, r)
+                } else {
+                    self.chat.draw(f, body)
+                }
+            } else {
+                self.body(f, body)
+            }
         }
         let info = if let Some((a, _)) = &self.job {
             progress(a)
@@ -315,7 +338,7 @@ impl Studio {
         }
     }
 }
-const HELP: &str = "F6 Episodes · Enter Preview · s Source · F5 Current · a All · S Season · Space Mark · m Marked · p Pause/resume · X Cancel queue · R Retry · + Prioritize\no Open file or folder   [ ] Tabs   w Close   / Find   n Next issue   F5 Translate   d Destination   F2 Edit translation   u Undo   r Redo   x Cancel task   Esc Dismiss input   q Quit";
+const HELP: &str = "F4 Agent · i Compose · @cue @Issues @Glossary @S01E01 · /new /history /resume ID /undo · Y Approve · N Reject\nF6 Episodes · Enter Preview · s Source · F5 Current · a All · S Season · Space Mark · m Marked · p Pause/resume · X Cancel queue · R Retry · + Prioritize\no Open file or folder   [ ] Tabs   w Close   / Find   n Next issue   F5 Translate   d Destination   F2 Edit translation   u Undo   r Redo   x Cancel task   Esc Dismiss input   q Quit";
 pub(crate) fn progress(a: &Active) -> String {
     let d = a.details();
     let p = a
