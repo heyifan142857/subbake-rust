@@ -23,6 +23,7 @@ pub enum Action {
     Undo,
 }
 pub struct Turn {
+    pub queue: Option<String>,
     pub root: PathBuf,
     pub config: PathBuf,
     pub file: ConfigFile,
@@ -119,7 +120,11 @@ impl Turn {
             }
         };
         e = e.with_observer(Box::new(Observer(tx.clone())));
+        e.set_queue_snapshot(turn.queue.clone());
         let result = turn.execute(&mut e);
+        if result.is_err() {
+            e.set_queue_snapshot(None)
+        }
         tx.close();
         let review = e.approval_review();
         let history = e
@@ -190,4 +195,41 @@ pub fn attach_context(
             ));
         }
     }
+}
+
+use subbake_app::workspace::Workspace;
+pub fn snapshot(s: &Workspace) -> String {
+    let a = &s.snapshot;
+    let mut out = format!(
+        "Enabled {} · pending {:?} · running {:?}\n",
+        a.queue.enabled, a.queue.pending, a.queue.running
+    );
+    for e in &a.episodes {
+        let state = match &e.state {
+            subbake_app::queue::JobState::Failed(_) => "Failed".into(),
+            other => format!("{other:?}"),
+        };
+        out.push_str(&format!(
+            "{} {state} source={} revision={}\n",
+            e.id,
+            e.source.is_some(),
+            e.revision
+        ));
+    }
+    out
+}
+pub fn confirm(e: &mut AgentEngine, s: &mut Workspace) -> Result<(), &'static str> {
+    use crate::scheduler::{Scope, enqueue};
+    use subbake_agent::engine::QueueSuggestion::*;
+    let (previous, action) = e.take_queue_suggestion().ok_or("No pending suggestion")?;
+    if previous != snapshot(s) {
+        return Err("Queue changed. Request a fresh suggestion.");
+    }
+    match action {
+        Pause => s.snapshot.queue.enabled = false,
+        Resume => s.snapshot.queue.enabled = true,
+        Retry => enqueue(s, Scope::Retry),
+        All => enqueue(s, Scope::All),
+    }
+    Ok(())
 }

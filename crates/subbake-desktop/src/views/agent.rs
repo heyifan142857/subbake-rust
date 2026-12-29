@@ -89,6 +89,7 @@ impl Workspace {
         }
         let cancel = CancellationToken::default();
         let turn = Turn {
+            queue: self.series.as_deref().map(subbake_runtime::agent::snapshot),
             root,
             config: c.path.clone(),
             file: c.file.clone(),
@@ -386,6 +387,39 @@ impl Workspace {
                     ),
             );
         }
+        if let Some(action) = chat.engine.as_ref().and_then(AgentEngine::queue_suggestion) {
+            return panel.child(
+                row()
+                    .gap_2()
+                    .child(div().child(format!("Queue · {action:?}")))
+                    .child(
+                        button(t, "dismiss-queue", "Dismiss", true).on_click(cx.listener(
+                            |v, _, _, cx| {
+                                if let Some(e) = &mut v.chat.engine {
+                                    e.take_queue_suggestion();
+                                }
+                                cx.notify()
+                            },
+                        )),
+                    )
+                    .child(
+                        button(t, "apply-queue", "Confirm", true).on_click(cx.listener(
+                            |v, _, _, cx| {
+                                if let (Some(e), Some(s)) = (&mut v.chat.engine, &mut v.series) {
+                                    match subbake_runtime::agent::confirm(e, s) {
+                                        Ok(()) => {
+                                            v.persist();
+                                            v.pump(cx)
+                                        }
+                                        Err(m) => v.chat.error = Some(m.into()),
+                                    }
+                                }
+                                cx.notify()
+                            },
+                        )),
+                    ),
+            );
+        }
         let mut profiles = self
             .session
             .config
@@ -533,6 +567,7 @@ mod tests {
         let mut e = AgentEngine::new(root.clone()).expect("engine");
         e.start_session().expect("session");
         let turn = |action| Turn {
+            queue: None,
             root: root.clone(),
             config: root.join("config.toml"),
             file: ConfigFile::parse("version = 4").expect("defaults"),

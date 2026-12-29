@@ -52,6 +52,27 @@ impl ToolRunner {
         let args = call.arguments();
         let executor = call.executor();
 
+        if executor == ToolExecutor::Workspace {
+            use crate::engine::QueueSuggestion::*;
+            let snapshot = engine
+                .queue_snapshot
+                .as_ref()
+                .ok_or_else(|| AgentError::invalid_state("No workspace"))?;
+            if let Some(action) = args.get("suggest").and_then(JsonValue::as_str) {
+                engine.suggestion = Some(match action {
+                    "pause" => Pause,
+                    "resume" => Resume,
+                    "retry" => Retry,
+                    "all" => All,
+                    _ => return Err(AgentError::invalid_input("Unknown queue action")),
+                });
+                return Ok(crate::tool_execution::observation(
+                    name,
+                    "Suggested only. The user must confirm in Studio.".into(),
+                ));
+            }
+            return Ok(crate::tool_execution::observation(name, snapshot.clone()));
+        }
         if executor == ToolExecutor::RunCommand {
             let outcome = execute_command_tool_with_services(
                 args,
@@ -288,4 +309,19 @@ fn event_path(root: &Path, path: &Path) -> String {
         .unwrap_or(path)
         .to_string_lossy()
         .to_string()
+}
+
+#[test]
+fn workspace_suggestions_require_a_host_and_do_not_execute() {
+    let dir = tempfile::tempdir().expect("workspace");
+    let mut e = AgentEngine::new(dir.path().into()).expect("engine");
+    let args = serde_json::json!({"suggest":"all"});
+    assert!(e.run_tool("workspace_queue", &args).is_err());
+    e.set_queue_snapshot(Some("paused".into()));
+    e.run_tool("workspace_queue", &args).expect("proposal");
+    assert_eq!(
+        e.take_queue_suggestion(),
+        Some(("paused".into(), crate::engine::QueueSuggestion::All))
+    );
+    assert!(e.take_queue_suggestion().is_none());
 }

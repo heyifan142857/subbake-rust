@@ -985,7 +985,7 @@ fn mutation(action: &str, file_operation: FileOpResult) -> LocalToolOutcome {
     }
 }
 
-fn observation(name: &str, content: String) -> AgentToolOutcome {
+pub(crate) fn observation(name: &str, content: String) -> AgentToolOutcome {
     AgentToolOutcome::Observation(ObservationToolOutcome {
         status: ToolExecutionStatus::Observed,
         observation: name.to_owned(),

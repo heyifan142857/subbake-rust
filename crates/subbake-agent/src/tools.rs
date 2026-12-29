@@ -59,6 +59,7 @@ pub(crate) enum ToolExecutor {
     InspectMedia,
     DiagnosePath,
     DiagnoseText,
+    Workspace,
     ListFiles,
     SearchFiles,
     RecentTranslations,
@@ -664,6 +665,22 @@ pub(crate) const ALL_TOOL_HANDLERS: &[ToolHandler] = &[
         DiagnoseText
     ),
     tool!(
+        "workspace_queue",
+        Browse,
+        false,
+        false,
+        true,
+        true,
+        "Read Studio episode status or suggest a queue action. Suggestions require separate user confirmation and do not start work.",
+        &[arg(
+            "suggest",
+            StringArg,
+            false,
+            "pause, resume, retry or all"
+        )],
+        Workspace
+    ),
+    tool!(
         "list_files",
         Browse,
         false,
@@ -827,16 +844,21 @@ fn tool_is_available_for(
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ToolRegistry {
+    pub workspace: bool,
     capabilities: subbake_adapters::platform::CapabilitySet,
 }
 
 impl ToolRegistry {
     pub(crate) const fn new(capabilities: subbake_adapters::platform::CapabilitySet) -> Self {
-        Self { capabilities }
+        Self {
+            capabilities,
+            workspace: false,
+        }
     }
 
     pub(crate) fn is_available(self, spec: &ToolSpec) -> bool {
-        tool_is_available_for(spec, self.capabilities)
+        (spec.name != "workspace_queue" || self.workspace)
+            && tool_is_available_for(spec, self.capabilities)
     }
 
     pub(crate) fn model_visible_specs(self) -> Vec<&'static ToolSpec> {

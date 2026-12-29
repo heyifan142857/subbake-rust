@@ -138,7 +138,7 @@ impl Studio {
             ..Default::default()
         };
     }
-    fn persist(&mut self) {
+    pub(super) fn persist(&mut self) {
         if let Some(s) = &mut self.queue.series
             && let Err(e) = s.save()
         {

@@ -85,6 +85,13 @@ impl Chat {
             text.push_str(&r.patches.join("\n"));
             hint = " Review · Y Approve · N Reject · PgUp/Dn Scroll ";
         }
+        if self.review.is_none()
+            && let Some(a) = self.engine.as_ref().and_then(AgentEngine::queue_suggestion)
+        {
+            text.push_str(&format!(
+                "\nQueue suggestion: {a:?} · Y Confirm · N Dismiss"
+            ))
+        }
         let p = Paragraph::new(text).wrap(Wrap { trim: false }).block(
             Block::bordered()
                 .title(" Agent · Plan mode ")
@@ -99,6 +106,22 @@ impl Chat {
 }
 impl Studio {
     pub(super) fn chat_key(&mut self, k: K) {
+        if self.chat.review.is_none()
+            && let (Some(e), Some(s)) = (&mut self.chat.engine, &mut self.queue.series)
+            && e.queue_suggestion().is_some()
+        {
+            if k == K::Char('Y') {
+                match subbake_runtime::agent::confirm(e, s) {
+                    Ok(()) => self.persist(),
+                    Err(m) => self.status = m.into(),
+                }
+                return;
+            }
+            if k == K::Char('N') {
+                e.take_queue_suggestion();
+                return;
+            }
+        }
         match k {
             K::Esc => self.chat.visible = false,
             K::PageUp => self.chat.offset = self.chat.offset.saturating_add(8),
@@ -165,6 +188,7 @@ impl Studio {
         }
         let cancel = CancellationToken::default();
         let turn = Turn {
+            queue: series.map(subbake_runtime::agent::snapshot),
             root,
             config: c.path.clone(),
             file: c.file.clone(),

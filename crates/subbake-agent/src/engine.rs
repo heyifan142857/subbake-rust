@@ -283,6 +283,8 @@ impl EngineObserver for StreamingObserver {
 
 /// The headless agent engine.
 pub struct AgentEngine {
+    pub(crate) queue_snapshot: Option<String>,
+    pub(crate) suggestion: Option<QueueSuggestion>,
     pub(crate) project_root: PathBuf,
     pub(crate) session_store: AgentSessionStore,
     pub(crate) guard: FileGuard,
@@ -342,7 +344,26 @@ impl Default for AgentRuntimePolicy {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum QueueSuggestion {
+    Pause,
+    Resume,
+    Retry,
+    All,
+}
 impl AgentEngine {
+    pub fn set_queue_snapshot(&mut self, s: Option<String>) {
+        self.tool_registry.workspace = s.is_some();
+        self.queue_snapshot = s;
+        self.suggestion = None
+    }
+    pub fn queue_suggestion(&self) -> Option<QueueSuggestion> {
+        self.suggestion
+    }
+    pub fn take_queue_suggestion(&mut self) -> Option<(String, QueueSuggestion)> {
+        Some((self.queue_snapshot.take()?, self.suggestion.take()?))
+    }
+
     pub fn new(project_root: PathBuf) -> AgentResult<Self> {
         Self::new_with_runtime(
             project_root,
@@ -372,6 +393,8 @@ impl AgentEngine {
             pending_native_continuation: None,
             runtime_policy: AgentRuntimePolicy::default(),
             services,
+            queue_snapshot: None,
+            suggestion: None,
             tool_registry: ToolRegistry::new(capabilities),
             profile_backend: None,
             profile_backend_changed: false,
