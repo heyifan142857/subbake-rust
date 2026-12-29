@@ -5956,9 +5956,19 @@ dependencies = [
  "serde_json",
  "subbake-agent",
  "subbake-app",
+ "subbake-runtime",
  "tempfile",
  "unicode-segmentation",
  "vt100",
+]
+
+[[package]]
+name = "subbake-runtime"
+version = "0.2.0-alpha.2"
+dependencies = [
+ "async-channel",
+ "subbake-app",
+ "tempfile",
 ]
 
 [[package]]
@@ -5972,7 +5982,9 @@ dependencies = [
  "serde_json",
  "subbake-adapters",
  "subbake-agent",
+ "subbake-app",
  "subbake-core",
+ "subbake-runtime",
  "tempfile",
  "unicode-segmentation",
  "vt100",

@@ -13,6 +13,7 @@ name = "sbake-gui"
 path = "src/main.rs"
 
 [dependencies]
+subbake-runtime = { version = "=0.2.0-alpha.2", path = "../subbake-runtime" }
 portable-pty = "0.9"
 vt100 = "0.16.2"
 anyhow = "1"

@@ -5,6 +5,7 @@ members = [
   "crates/subbake-agent",
   "crates/subbake-tui",
   "crates/subbake-app",
+  "crates/subbake-runtime",
   "crates/subbake-cli",
   "crates/subbake-desktop",
 ]
@@ -15,6 +16,7 @@ default-members = [
   "crates/subbake-agent",
   "crates/subbake-tui",
   "crates/subbake-app",
+  "crates/subbake-runtime",
   "crates/subbake-cli",
 ]
 resolver = "3"
