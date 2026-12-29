@@ -27,6 +27,7 @@ pub struct AgentArgs {
 
 #[derive(Debug, Clone)]
 pub struct TranslateArgs {
+    pub tui: bool,
     pub input_path: PathBuf,
     pub output: Option<PathBuf>,
     pub overwrite: bool,
@@ -61,6 +62,7 @@ pub struct PipelineArgs {
 
 #[derive(Debug, Clone)]
 struct ParsedFileTranslationArgs {
+    pub tui: bool,
     input_path: PathBuf,
     output: Option<PathBuf>,
     overwrite: bool,
@@ -79,6 +81,7 @@ pub struct BatchTranslateOptions {
 
 #[derive(Debug, Clone)]
 pub struct BatchArgs {
+    pub tui: bool,
     pub dir: PathBuf,
     pub recursive: bool,
     pub overwrite: bool,
@@ -166,6 +169,7 @@ pub struct MemoryArgs {
 impl TranslateArgs {
     pub fn default_for(input_path: impl Into<PathBuf>) -> Self {
         Self {
+            tui: false,
             input_path: input_path.into(),
             output: None,
             overwrite: false,
@@ -181,6 +185,7 @@ impl TranslateArgs {
 impl ParsedFileTranslationArgs {
     fn default_for(input_path: impl Into<PathBuf>) -> Self {
         Self {
+            tui: false,
             input_path: input_path.into(),
             output: None,
             overwrite: false,
@@ -195,6 +200,7 @@ impl ParsedFileTranslationArgs {
 
     fn into_translate(self) -> TranslateArgs {
         TranslateArgs {
+            tui: self.tui,
             input_path: self.input_path,
             output: self.output,
             overwrite: self.overwrite,
@@ -514,6 +520,8 @@ fn parse_file_translation_args(
                 // Skip flag + value (already consumed in first pass).
                 skip_two(args, &mut index)?;
             }
+            #[cfg(feature = "agent")]
+            "--tui" if command_name == "translate" => parsed.tui = true,
             "--json" => parsed.json = true,
             "--qa-fail-on" => {
                 parsed.qa_fail_on = parse_quality_gate(
@@ -609,6 +617,7 @@ pub fn parse_batch_args(args: &[String]) -> CliResult<BatchArgs> {
         .first()
         .ok_or_else(|| CliError::usage("batch requires a directory"))?;
     let mut parsed = BatchArgs {
+        tui: false,
         dir: PathBuf::from(dir),
         recursive: false,
         overwrite: false,
@@ -630,6 +639,8 @@ pub fn parse_batch_args(args: &[String]) -> CliResult<BatchArgs> {
             "--recursive" => parsed.recursive = true,
             "--overwrite" => parsed.overwrite = true,
             "--fail-fast" => parsed.fail_fast = true,
+            #[cfg(feature = "agent")]
+            "--tui" => parsed.tui = true,
             "--json" => parsed.json = true,
             "--qa-fail-on" => {
                 parsed.qa_fail_on = parse_quality_gate(

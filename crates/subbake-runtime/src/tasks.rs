@@ -288,6 +288,33 @@ pub struct Active {
 }
 
 impl Active {
+    /// Attach a dashboard to a caller-owned command without changing its result or quality gate.
+    pub fn monitor(cx: &mut TaskContext) -> (Self, Receiver<Update>) {
+        let (tx, rx) = async_channel::bounded(1);
+        let metrics = Arc::new(Mutex::new(Metrics::default()));
+        let token = CancellationToken::default();
+        cx.cancellation = cx.cancellation.clone().combined_with(&token.guard());
+        cx.progress = Arc::new(Progress {
+            tx,
+            metrics: metrics.clone(),
+        });
+        (
+            Self {
+                id: 0,
+                started: Instant::now(),
+                metrics,
+                subject: None,
+                label: "Translating",
+                token,
+                cancelling: false,
+                translation: true,
+                suggesting: false,
+                progress: None,
+            },
+            rx,
+        )
+    }
+
     pub fn start(id: u64, command: Command) -> std::io::Result<(Self, Receiver<Update>)> {
         let started = Instant::now();
         let subject = match &command {

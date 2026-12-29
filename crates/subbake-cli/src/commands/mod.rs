@@ -251,7 +251,23 @@ Usage: sbake resume [SESSION_ID]
 
 Omit SESSION_ID to resume the latest session.
 "#;
-const TRANSLATE_HELP: &str = r#"Translate a subtitle file or an embedded subtitle track
+#[cfg(feature = "agent")]
+macro_rules! monitored_help {
+    ($body:literal) => {
+        concat!(
+            $body,
+            "      --tui   Show live terminal progress (incompatible with --json)\n"
+        )
+    };
+}
+#[cfg(not(feature = "agent"))]
+macro_rules! monitored_help {
+    ($body:literal) => {
+        $body
+    };
+}
+const TRANSLATE_HELP: &str = monitored_help!(
+    r#"Translate a subtitle file or an embedded subtitle track
 
 Usage: sbake translate <SUBTITLE_OR_CONTAINER> [OPTIONS]
 
@@ -306,7 +322,8 @@ subtitle: text tracks are extracted directly, while PGS, VobSub, and DVB bitmap
 tracks are OCRed with the installed Tesseract executable and matching language data. Audio is
 never transcribed by this command; use `sbake transcribe` or `sbake pipeline`
 when speech recognition is intended.
-"#;
+"#
+);
 const EDIT_HELP: &str = r#"Safely refine an existing translated subtitle
 
 Usage: sbake edit <SUBTITLE> --instruction <TEXT> [OPTIONS]
@@ -329,7 +346,8 @@ The edit is rejected before publication if it changes IDs, formatting markers,
 required terminology, or configured readability limits.
 Long edits are processed in bounded batches and written only after every batch passes validation.
 "#;
-const BATCH_HELP: &str = r#"Translate subtitle files in a directory
+const BATCH_HELP: &str = monitored_help!(
+    r#"Translate subtitle files in a directory
 
 Usage: sbake batch <DIR> [OPTIONS]
 
@@ -350,7 +368,8 @@ Options:
 
 Translation provider, model, review, batching, cache, retry, and runtime options
 accepted by `translate` are also available.
-"#;
+"#
+);
 const EVALUATE_HELP: &str = r#"Compare a subtitle output with a reference offline
 
 Usage: sbake evaluate <CANDIDATE> <REFERENCE> [--json]
@@ -520,7 +539,7 @@ SHELL is bash, zsh, fish, or powershell. Print the script to standard output,
 then source it or install it using your shell's normal completion directory.
 "#;
 
-const COMMON_TRANSLATION_OPTIONS: &[&str] = &[
+macro_rules! translation_options { ($($extra:tt)*)=>{&[$($extra)*
     "--output",
     "--config",
     "--profile",
@@ -539,7 +558,12 @@ const COMMON_TRANSLATION_OPTIONS: &[&str] = &[
     "--json",
     "--qa-fail-on",
     "--help",
-];
+]}; }
+const COMMON_TRANSLATION_OPTIONS: &[&str] = translation_options!();
+const FILE_OPTIONS: &[&str] = translation_options!(
+    #[cfg(feature = "agent")]
+    "--tui",
+);
 
 static COMMAND_SPECS: &[CommandSpec] = &[
     #[cfg(feature = "agent")]
@@ -570,7 +594,7 @@ static COMMAND_SPECS: &[CommandSpec] = &[
         name: "translate",
         summary: "Translate a subtitle file",
         help: TRANSLATE_HELP,
-        options: COMMON_TRANSLATION_OPTIONS,
+        options: FILE_OPTIONS,
         subcommands: &[],
     },
     CommandSpec {
@@ -593,6 +617,8 @@ static COMMAND_SPECS: &[CommandSpec] = &[
         summary: "Translate a directory",
         help: BATCH_HELP,
         options: &[
+            #[cfg(feature = "agent")]
+            "--tui",
             "--recursive",
             "--overwrite",
             "--fail-fast",

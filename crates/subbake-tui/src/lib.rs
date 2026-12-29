@@ -12,4 +12,5 @@ pub use tui::{
     ConfigApplyAfter, Msg, MsgStyle, MsgView, StartupInfo, SubBakeTui, ToolActivity,
     ToolActivityStatus, ToolGroup, TranscriptItem, TuiAction, TuiInteraction, TuiObserver,
 };
+pub mod monitor;
 pub mod studio;
