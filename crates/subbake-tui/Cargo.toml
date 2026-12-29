@@ -12,6 +12,7 @@ publish.workspace = true
 subbake-app = { version = "=0.2.0-alpha.2", path = "../subbake-app" }
 subbake-runtime = { version = "=0.2.0-alpha.2", path = "../subbake-runtime" }
 subbake-agent = { version = "=0.2.0-alpha.2", path = "../subbake-agent" }
+async-channel = "2"
 crossterm = "0.29"
 ratatui = { version = "0.30.2", default-features = false, features = [
     "crossterm_0_29",

@@ -60,6 +60,14 @@ pub fn dispatch(args: Vec<String>) -> CliResult<()> {
 
     match args[0].as_str() {
         #[cfg(feature = "agent")]
+        "tui" => {
+            if args.len() > 2 || args.get(1).is_some_and(|x| x.starts_with('-')) {
+                return Err(CliError::usage(TUI_HELP));
+            }
+            subbake_tui::studio::run(args.get(1).map(Into::into))?;
+            Ok(())
+        }
+        #[cfg(feature = "agent")]
         "agent" => agent::run(parse_agent_args(&args[1..])?),
         #[cfg(feature = "agent")]
         "resume" => agent::run(parse_resume_args(&args[1..])?),
@@ -125,6 +133,8 @@ pub(crate) fn help_text(command: &[String]) -> &'static str {
     {
         [] => TOP_LEVEL_HELP,
         #[cfg(feature = "agent")]
+        ["tui"] => TUI_HELP,
+        #[cfg(feature = "agent")]
         ["agent"] => AGENT_HELP,
         #[cfg(feature = "agent")]
         ["resume"] => RESUME_HELP,
@@ -157,6 +167,7 @@ const TOP_LEVEL_HELP: &str = r#"Agent-first subtitle translation and transcripti
 Usage: sbake [OPTIONS] [COMMAND]
 
 Commands:
+  tui         Open full-screen Studio
   agent       Start the interactive agent (also the default with no command)
   resume      Resume the latest or a specified agent session
   translate   Translate a subtitle file
@@ -223,6 +234,9 @@ Examples:
   sbake provider check
 "#;
 
+#[cfg(feature = "agent")]
+const TUI_HELP: &str =
+    "Usage: sbake tui [PATH]\nOpen Studio in an interactive terminal. Press F1 for help.\n";
 #[cfg(feature = "agent")]
 const AGENT_HELP: &str = r#"Start the interactive subtitle agent
 
@@ -528,6 +542,14 @@ const COMMON_TRANSLATION_OPTIONS: &[&str] = &[
 ];
 
 static COMMAND_SPECS: &[CommandSpec] = &[
+    #[cfg(feature = "agent")]
+    CommandSpec {
+        name: "tui",
+        summary: "Open full-screen Studio",
+        help: TUI_HELP,
+        options: &["--help"],
+        subcommands: &[],
+    },
     #[cfg(feature = "agent")]
     CommandSpec {
         name: "agent",

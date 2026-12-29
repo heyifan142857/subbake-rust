@@ -9,14 +9,14 @@ use crossterm::terminal::{
     supports_keyboard_enhancement,
 };
 
-pub(super) struct TerminalSessionGuard {
+pub(crate) struct TerminalSessionGuard {
     active: bool,
     keyboard_enhancement: bool,
     alternate_screen: bool,
 }
 
 impl TerminalSessionGuard {
-    pub(super) fn enter() -> io::Result<Self> {
+    pub(crate) fn enter() -> io::Result<Self> {
         enable_raw_mode()?;
         let keyboard_enhancement = supports_keyboard_enhancement().unwrap_or(false);
         if keyboard_enhancement
@@ -34,7 +34,7 @@ impl TerminalSessionGuard {
         })
     }
 
-    pub(super) fn enter_alternate_screen(&mut self) -> io::Result<()> {
+    pub(crate) fn enter_alternate_screen(&mut self) -> io::Result<()> {
         if !self.alternate_screen {
             io::stdout().execute(EnterAlternateScreen)?;
             self.alternate_screen = true;
@@ -42,7 +42,7 @@ impl TerminalSessionGuard {
         Ok(())
     }
 
-    pub(super) fn leave_alternate_screen(&mut self) -> io::Result<()> {
+    pub(crate) fn leave_alternate_screen(&mut self) -> io::Result<()> {
         if self.alternate_screen {
             io::stdout().execute(LeaveAlternateScreen)?;
             self.alternate_screen = false;
@@ -50,7 +50,7 @@ impl TerminalSessionGuard {
         Ok(())
     }
 
-    pub(super) fn restore(&mut self) -> io::Result<()> {
+    pub(crate) fn restore(&mut self) -> io::Result<()> {
         if !self.active {
             return Ok(());
         }

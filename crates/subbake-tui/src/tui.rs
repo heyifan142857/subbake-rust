@@ -47,7 +47,7 @@ mod overlay_view;
 mod progress;
 mod protocol;
 mod render;
-mod terminal;
+pub(crate) mod terminal;
 mod text;
 mod transcript;
 mod worker;

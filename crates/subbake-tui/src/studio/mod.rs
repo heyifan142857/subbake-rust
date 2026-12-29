@@ -1,0 +1,264 @@
+//! Full-screen Studio owns the terminal, never the translation pipeline.
+use crate::{input_editor::InputEditor, tui::terminal::TerminalSessionGuard};
+use async_channel::Receiver;
+use crossterm::event::{self, Event, KeyCode as K, KeyEvent, KeyEventKind, KeyModifiers as M};
+use ratatui::{
+    prelude::*,
+    widgets::{Block, Paragraph, Wrap},
+};
+use std::{
+    io::{self, IsTerminal},
+    path::PathBuf,
+    time::Duration,
+};
+use subbake_runtime::{
+    state::Configuration,
+    tasks::{self, Active, Command, Outcome, Update},
+};
+
+#[derive(Default)]
+struct Studio {
+    config: Option<Configuration>,
+    first: Option<PathBuf>,
+    job: Option<(Active, Receiver<Update>)>,
+    serial: u64,
+    status: String,
+    quitting: bool,
+    help: bool,
+    input: InputEditor,
+    prompt: Option<&'static str>,
+}
+pub fn run(first: Option<PathBuf>) -> io::Result<()> {
+    if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+        return Err(io::Error::other("Studio requires an interactive terminal"));
+    }
+    let mut guard = TerminalSessionGuard::enter()?;
+    guard.enter_alternate_screen()?;
+    let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
+    let mut app = Studio {
+        first,
+        ..Default::default()
+    };
+    app.start(Command::Load);
+    let result = app.events(&mut terminal);
+    app.stop();
+    while app.busy() {
+        app.poll();
+        std::thread::sleep(Duration::from_millis(30))
+    }
+    terminal.show_cursor()?;
+    guard.restore()?;
+    result
+}
+impl Studio {
+    fn busy(&self) -> bool {
+        self.job.is_some()
+    }
+    fn stop(&mut self) {
+        self.quitting = true;
+        self.cancel()
+    }
+    fn cancel(&mut self) {
+        if let Some((job, _)) = &mut self.job {
+            job.cancel()
+        }
+    }
+    fn start(&mut self, c: Command) {
+        if self.busy() || self.quitting {
+            self.status = "Task in progress".into();
+            return;
+        }
+        self.serial += 1;
+        match Active::start(self.serial, c) {
+            Ok(pair) => {
+                self.status.clear();
+                self.job = Some(pair)
+            }
+            Err(e) => self.status = e.to_string(),
+        }
+    }
+    fn poll(&mut self) {
+        while let Some((job, rx)) = &mut self.job {
+            match rx.try_recv() {
+                Ok(Update::Progress(p)) => job.progress = Some(p),
+                Err(async_channel::TryRecvError::Empty) => break,
+                result => {
+                    self.job = None;
+                    match result {
+                        Ok(Update::Finished(Ok(out))) => self.done(out),
+                        Ok(Update::Finished(Err(e))) => self.status = tasks::message(&e),
+                        _ => self.status = "Worker stopped unexpectedly".into(),
+                    }
+                    if !self.quitting
+                        && let Some(path) = self.first.take()
+                    {
+                        self.open(path)
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    fn open(&mut self, path: PathBuf) {
+        self.start(Command::Open(path))
+    }
+    fn done(&mut self, out: Outcome) {
+        match out {
+            Outcome::Config(c) => self.config = Some(*c),
+            Outcome::Opened(d) => {
+                self.status = format!("{} subtitles", d.input.document.segments.len())
+            }
+            Outcome::Series(s) => self.status = format!("{} episodes", s.snapshot.episodes.len()),
+            _ => self.status = "Done".into(),
+        }
+    }
+    fn events(&mut self, t: &mut Terminal<CrosstermBackend<io::Stdout>>) -> io::Result<()> {
+        let mut dirty = true;
+        loop {
+            let running = self.busy();
+            self.poll();
+            if self.quitting && !self.busy() {
+                return Ok(());
+            }
+            if dirty || running || self.busy() {
+                t.draw(|f| self.draw(f))?;
+            }
+            dirty = event::poll(Duration::from_millis(if self.busy() { 80 } else { 400 }))?;
+            if dirty
+                && let Event::Key(key) = event::read()?
+                && key.kind != KeyEventKind::Release
+                && !self.quitting
+            {
+                self.key(key)
+            }
+        }
+    }
+    fn ask(&mut self, p: &'static str) {
+        self.prompt = Some(p);
+        self.input.clear()
+    }
+    fn submit(&mut self, p: &str, v: String) {
+        match p {
+            "Open" => self.open(v.into()),
+            _ => self.status = "Unknown command".into(),
+        }
+    }
+    fn key(&mut self, k: KeyEvent) {
+        if k.modifiers.contains(M::CONTROL) && k.code == K::Char('c') {
+            if self.busy() {
+                self.cancel()
+            } else {
+                self.stop()
+            }
+            return;
+        }
+        if let Some(p) = self.prompt {
+            match k.code {
+                K::Esc => self.prompt = None,
+                K::Enter => {
+                    self.prompt = None;
+                    let v = self.input.take();
+                    if !v.is_empty() {
+                        self.submit(p, v)
+                    }
+                }
+                K::Backspace => self.input.backspace(),
+                K::Left => self.input.move_left(),
+                K::Right => self.input.move_right(),
+                K::Char(c) => self.input.insert_char(c),
+                _ => {}
+            }
+            return;
+        }
+        if self.help {
+            self.help = false;
+            return;
+        }
+        match k.code {
+            K::Char('q') => self.stop(),
+            K::F(1) | K::Char('?') => self.help = true,
+            K::Char('o') => self.ask("Open"),
+            K::Char('x') => self.cancel(),
+            _ => {}
+        }
+    }
+    fn draw(&mut self, f: &mut Frame) {
+        let [bar, body, status, line] = Layout::vertical([
+            Constraint::Length(1),
+            Constraint::Min(0),
+            Constraint::Length(1),
+            Constraint::Length(1),
+        ])
+        .areas(f.area());
+        f.render_widget(
+            Paragraph::new("  SubBake   /   Studio       o Open   ? Help   q Quit")
+                .black()
+                .bg(Color::LightYellow),
+            bar,
+        );
+        if self.help {
+            f.render_widget(
+                Paragraph::new(HELP)
+                    .wrap(Wrap { trim: false })
+                    .block(Block::bordered().title(" Shortcuts · any key to return ")),
+                body,
+            )
+        } else {
+            self.body(f, body)
+        }
+        let info = if let Some((a, _)) = &self.job {
+            progress(a)
+        } else {
+            self.status.clone()
+        };
+        f.render_widget(Paragraph::new(info).yellow(), status);
+        if let Some(p) = self.prompt {
+            let [label, field] =
+                Layout::horizontal([Constraint::Length(p.len() as u16 + 3), Constraint::Min(0)])
+                    .areas(line);
+            f.render_widget(Paragraph::new(format!("{p} > ")), label);
+            if field.width > 1 && field.height > 0 {
+                let w = field.width - 1;
+                let text = self.input.visible_lines(w, 1).join("");
+                f.render_widget(Paragraph::new(text), field);
+                f.set_cursor_position((field.x + self.input.cursor_position(w).0.min(w), field.y));
+            }
+        } else {
+            f.render_widget(
+                Paragraph::new(" x Cancel task   Ctrl+C Cancel / exit").dim(),
+                line,
+            )
+        }
+    }
+    fn body(&self, f: &mut Frame, a: Rect) {
+        f.render_widget(
+            Paragraph::new("\n\n  Press o to open a subtitle or series folder.").centered(),
+            a,
+        )
+    }
+}
+const HELP: &str = "o Open file or folder   x Cancel task   Esc Dismiss input   q Quit";
+pub(crate) fn progress(a: &Active) -> String {
+    let d = a.details();
+    let p = a
+        .progress
+        .as_ref()
+        .map(|p| {
+            format!(
+                "{} {} / {}",
+                p.stage,
+                p.current,
+                p.total.map_or("?".into(), |n| n.to_string())
+            )
+        })
+        .unwrap_or_default();
+    format!(
+        "{}  {p}  {}s  ETA {}  retries {}  {:.1}/s",
+        if a.cancelling { "Stopping" } else { a.label },
+        d.elapsed.as_secs(),
+        d.remaining
+            .map_or("—".into(), |t| format!("{}s", t.as_secs())),
+        d.retries,
+        d.speed.unwrap_or_default()
+    )
+}
