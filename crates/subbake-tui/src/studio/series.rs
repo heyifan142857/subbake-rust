@@ -115,14 +115,6 @@ fn choice(v: &[Source], n: &str) -> Option<Source> {
 }
 impl Studio {
     pub(super) fn attach(&mut self, mut s: Box<Workspace>) {
-        if let Some(c) = &mut self.config {
-            let o = &s.settings;
-            c.select_profile(o.profile.clone().or_else(|| c.file.default_profile.clone()));
-            c.overrides.translation.source_language = o.source.clone();
-            c.overrides.translation.target_language = o.target.clone();
-            c.overrides.translation.mode = o.mode;
-            c.overrides.output.bilingual = o.bilingual;
-        }
         s.snapshot.queue.enabled = false;
         let at = s
             .snapshot
@@ -137,6 +129,7 @@ impl Studio {
             at,
             ..Default::default()
         };
+        self.restore_options();
     }
     pub(super) fn persist(&mut self) {
         if let Some(s) = &mut self.queue.series

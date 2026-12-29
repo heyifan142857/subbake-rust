@@ -124,6 +124,7 @@ impl<'a> ProfileCoordinator<'a> {
                 self.project_root.join("subbake.toml"),
                 ConfigFile {
                     desktop: None,
+                    tui: None,
                     version: CONFIG_VERSION,
                     default_profile: None,
                     defaults: SettingsOverrides::default(),

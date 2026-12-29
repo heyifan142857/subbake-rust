@@ -19,8 +19,10 @@ use subbake_runtime::{
 mod chat;
 mod reader;
 mod series;
+mod settings;
 #[derive(Default)]
 struct Studio {
+    options: settings::Options,
     chat: chat::Chat,
     queue: series::Browser,
     reader: reader::Reader,
@@ -141,7 +143,15 @@ impl Studio {
     }
     fn done(&mut self, out: Outcome) {
         match out {
-            Outcome::Config(c) => self.config = Some(*c),
+            Outcome::Config(c) => {
+                self.config = Some(*c);
+                self.restore_options()
+            }
+            Outcome::Models(v) => {
+                self.options.models = v;
+                self.options.show = true
+            }
+            Outcome::Connected(msg, _) => self.status = msg,
             Outcome::Opened(d) => {
                 self.queue.visible = false;
                 self.reader.add(*d)
@@ -216,6 +226,7 @@ impl Studio {
     fn submit(&mut self, p: &str, v: String) {
         match p {
             "Open" => self.open(v.into()),
+            "Command" => self.command(&v),
             "Agent" => self.send(v),
             "Extract track #" => self.extract(&v),
             "Source #" => self.source(&v),
@@ -256,6 +267,10 @@ impl Studio {
         }
         match k.code {
             K::Char('q') => self.stop(),
+            K::F(3) => self.options.show = !self.options.show,
+            K::Char(':') => self.ask("Command"),
+            K::Esc if self.options.show => self.options.show = false,
+            _ if self.options.show && k.code != K::Char('x') => {}
             K::F(4) => self.chat.visible = !self.chat.visible,
             K::Char('x') if self.chat.working() => self.chat.cancel(),
             _ if self.chat.visible => self.chat_key(k.code),
@@ -277,13 +292,14 @@ impl Studio {
         .areas(f.area());
         f.render_widget(
             Paragraph::new(
-                "  SubBake   /   Studio       o Open   F4 Agent   F6 Queue   ? Help   q Quit",
+                "  SubBake   /   Studio       o Open   F3 Settings   F4 Agent   F6 Queue   ? Help   q Quit",
             )
-            .black()
-            .bg(Color::LightYellow),
+            .style(self.accent()),
             bar,
         );
-        if self.help {
+        if self.options.show && !self.help {
+            self.settings(f, body)
+        } else if self.help {
             f.render_widget(
                 Paragraph::new(HELP)
                     .wrap(Wrap { trim: false })
@@ -328,6 +344,11 @@ impl Studio {
                 line,
             )
         }
+        if self.mono() {
+            for cell in f.buffer_mut().content.iter_mut() {
+                cell.set_fg(Color::Reset).set_bg(Color::Reset);
+            }
+        }
     }
     fn body(&self, f: &mut Frame, a: Rect) {
         if !self
@@ -338,7 +359,7 @@ impl Studio {
         }
     }
 }
-const HELP: &str = "F4 Agent · i Compose · @cue @Issues @Glossary @S01E01 · /new /history /resume ID /undo · Y Approve · N Reject\nF6 Episodes · Enter Preview · s Source · F5 Current · a All · S Season · Space Mark · m Marked · p Pause/resume · X Cancel queue · R Retry · + Prioritize\no Open file or folder   [ ] Tabs   w Close   / Find   n Next issue   F5 Translate   d Destination   F2 Edit translation   u Undo   r Redo   x Cancel task   Esc Dismiss input   q Quit";
+const HELP: &str = "F3 Settings · : Command · F4 Agent · i Compose · @cue @Issues @Glossary @S01E01 · /new /history /resume ID /undo · Y Approve · N Reject\nF6 Episodes · Enter Preview · s Source · F5 Current · a All · S Season · Space Mark · m Marked · p Pause/resume · X Cancel queue · R Retry · + Prioritize\no Open file or folder   [ ] Tabs   w Close   / Find   n Next issue   F5 Translate   d Destination   F2 Edit translation   u Undo   r Redo   x Cancel task   Esc Dismiss input   q Quit";
 pub(crate) fn progress(a: &Active) -> String {
     let d = a.details();
     let p = a
@@ -354,7 +375,7 @@ pub(crate) fn progress(a: &Active) -> String {
         })
         .unwrap_or_default();
     format!(
-        "{}  {p}  {}s  ETA {}  retries {}  {:.1}/s",
+        "{}  {p}  {}s  ETA {}  retries {}  {:.1}/min",
         if a.cancelling { "Stopping" } else { a.label },
         d.elapsed.as_secs(),
         d.remaining

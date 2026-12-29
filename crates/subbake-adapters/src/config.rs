@@ -18,6 +18,8 @@ pub struct ConfigFile {
     // Kept opaque so CLI and agent never interpret shell or window preferences.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub desktop: Option<toml::Table>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tui: Option<toml::Table>,
     #[serde(default)]
     pub default_profile: Option<String>,
     #[serde(default)]
@@ -231,7 +233,7 @@ pub fn discover_config_path() -> Option<PathBuf> {
     if first.is_absolute()
         && let Some(local) = files.next()
         && let Ok(c) = ConfigFile::load(&first)
-        && c.desktop.is_some()
+        && (c.desktop.is_some() || c.tui.is_some())
         && c.backends.is_empty()
         && c.profiles.is_empty()
         && c.defaults == SettingsOverrides::default()
@@ -557,6 +559,7 @@ mod tests {
     fn grouped_types_round_trip() {
         let config = ConfigFile {
             desktop: None,
+            tui: None,
             version: CONFIG_VERSION,
             default_profile: Some("test".to_owned()),
             defaults: SettingsOverrides {
