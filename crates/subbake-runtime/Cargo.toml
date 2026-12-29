@@ -10,7 +10,9 @@ publish.workspace = true
 
 [dependencies]
 subbake-app = { version = "=0.2.0-alpha.2", path = "../subbake-app" }
+subbake-agent = { version = "=0.2.0-alpha.2", path = "../subbake-agent" }
 async-channel = "2"
+serde_json="1"
 
 [dev-dependencies]
 tempfile.workspace = true
