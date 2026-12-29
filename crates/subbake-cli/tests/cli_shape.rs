@@ -285,3 +285,21 @@ fn empty_config(label: &str) -> std::path::PathBuf {
 fn temp_root(label: &str) -> std::path::PathBuf {
     std::env::temp_dir().join(format!("subbake-cli-shape-{}-{label}", std::process::id()))
 }
+
+#[test]
+fn scripted_qa_keeps_stdout_machine_readable_without_a_terminal() {
+    let dir = tempfile::tempdir().expect("fixture");
+    std::fs::write(
+        dir.path().join("cue.srt"),
+        "1\n00:00:00,000 --> 00:00:03,000\nHello\n",
+    )
+    .expect("subtitle");
+    let run = std::process::Command::new(env!("CARGO_BIN_EXE_sbake"))
+        .current_dir(dir.path())
+        .args(["qa", "cue.srt", "--json"])
+        .output()
+        .expect("run CLI");
+    assert!(run.status.success(), "{:?}", run);
+    assert!(!run.stdout.contains(&0x1b));
+    let _: serde_json::Value = serde_json::from_slice(&run.stdout).expect("one JSON result");
+}
