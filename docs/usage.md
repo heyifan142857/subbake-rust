@@ -600,7 +600,22 @@ unless `--fail-fast` is used.
 
 ## Local speech models
 
-Install uv, FFmpeg and Python 3. The installer creates an isolated Python 3.12 CPU runtime. Use SUBBAKE_ASR_PYTHON for a preconfigured CUDA environment and SUBBAKE_MODELS to override the snapshot directory. See [local model tests](local-models.md).
+Install uv, FFmpeg and Python 3. On the first explicit model install, SubBake
+looks for Python 3.12. If missing, it uses `uv python install --no-bin` inside
+`$XDG_DATA_HOME/subbake/runtimes/python` (defaulting to
+`~/.local/share/subbake/runtimes/python`). This leaves the system interpreter
+and PATH unchanged. The private CPU environment uses PyTorch and qwen-asr.
+Use `SUBBAKE_ASR_PYTHON` for a preconfigured CUDA environment and
+`SUBBAKE_MODELS` to override the snapshot directory.
+
+The first install can spend several minutes preparing dependencies before
+weight download starts. Allow access to uv's Python distribution, the PyTorch
+CPU index, your Python package index and Hugging Face. If transfer stops,
+repeat the same install command. SubBake resumes a partial file when the
+server supports byte ranges, then verifies the complete file against the
+pinned manifest before publishing it. The 0.6B ASR weights alone require
+about 1.88 GB. The optional aligner provides finer timestamps.
+See [local model tests](local-models.md).
 
 ```bash
 sbake models list

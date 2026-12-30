@@ -115,6 +115,36 @@ pub fn manage(
     let (base, external) = selected_directory().unwrap_or_else(|| (directory(), false));
     manage_at(&base, external, action, name, c, progress)
 }
+// Do not forward raw uv or HTTP diagnostics. They may contain authenticated URLs.
+fn install_phase(stage: &str) -> Option<(&'static str, &'static str)> {
+    Some(match stage {
+        "PYTHON" => (
+            "PYTHON",
+            "Could not provision Python 3.12. Check uv or run uv python install 3.12.",
+        ),
+        "VENV" => (
+            "VENV",
+            "Could not create the isolated Python environment. Check uv and directory permissions.",
+        ),
+        "PYTORCH" => (
+            "PYTORCH",
+            "PyTorch CPU installation failed. Check download.pytorch.org and free disk space.",
+        ),
+        "QWEN_PACKAGES" => (
+            "QWEN_PACKAGES",
+            "Qwen dependencies could not be installed. Check the Python package index and disk space.",
+        ),
+        "IMPORT_QWEN" => (
+            "IMPORT_QWEN",
+            "The installed Python environment could not import qwen_asr.",
+        ),
+        "DOWNLOAD" => (
+            "DOWNLOAD",
+            "Model transfer failed. Check huggingface.co and free disk space.",
+        ),
+        _ => return None,
+    })
+}
 fn manage_at(
     base: &Path,
     external: bool,
@@ -149,9 +179,21 @@ fn manage_at(
         .arg(base)
         .arg(python())
         .arg(MANIFEST);
+        let mut phase = "";
         let output =
             ProcessSupervisor::run_with_stdout_lines(&mut cmd, c, "model management", |line| {
-                if let Some((done, total)) = line.split_once(' ')
+                if let Some(stage) = line.strip_prefix("phase ")
+                    && let Some((label, _)) = install_phase(stage)
+                {
+                    phase = label;
+                    progress.emit(ProgressEvent::running(
+                        TaskKind::Transcription,
+                        label,
+                        0,
+                        None,
+                        ProgressUnit::Steps,
+                    ));
+                } else if let Some((done, total)) = line.split_once(' ')
                     && let (Ok(done), Ok(total)) = (done.parse(), total.parse())
                 {
                     progress.emit(ProgressEvent::running(
@@ -164,8 +206,15 @@ fn manage_at(
                 }
             })?;
         if !output.status.success() {
+            let reason = String::from_utf8_lossy(&output.stderr);
+            let message = reason
+                .lines()
+                .last()
+                .and_then(|line| line.strip_prefix("SubBake: "))
+                .or_else(|| install_phase(phase).map(|(_, hint)| hint))
+                .unwrap_or("Check the selected folder and model files.");
             return Err(AdapterError::invalid_input(format!(
-                "{action:?} failed. Check uv, disk space, network and model integrity. Only managed models can be removed."
+                "{action:?} failed. {message}"
             )));
         }
     }
@@ -219,6 +268,19 @@ pub(crate) fn hash_file(path: &Path, cancellation: &CancellationGuard) -> Adapte
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn offline_installer_tests() {
+        let result = Command::new("python3")
+            .args(["-I", "tests/installer.py"])
+            .output()
+            .expect("start Python installer tests");
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+
     #[test]
     fn linked_folder_rejects_all_mutations() {
         let c = CancellationGuard::never();

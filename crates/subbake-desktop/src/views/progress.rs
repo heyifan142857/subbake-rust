@@ -267,6 +267,12 @@ impl Workspace {
             "Cancelling…"
         } else {
             match a.progress.as_ref().map(|p| p.stage.as_str()) {
+                Some("PYTHON") => "Preparing Python 3.12",
+                Some("VENV") => "Creating the speech environment",
+                Some("PYTORCH") => "Installing PyTorch for CPU",
+                Some("QWEN_PACKAGES") => "Installing Qwen dependencies",
+                Some("IMPORT_QWEN") => "Checking the Qwen runtime",
+                Some("DOWNLOAD") => "Downloading model weights",
                 Some("TRANSLATE") => "Translating",
                 Some("FINAL_REVIEW") => "Reviewing",
                 _ => a.label,
