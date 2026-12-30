@@ -5936,6 +5936,7 @@ dependencies = [
 name = "subbake-core"
 version = "0.2.0-alpha.2"
 dependencies = [
+ "regex",
  "serde",
  "serde_json",
  "unicode-segmentation",

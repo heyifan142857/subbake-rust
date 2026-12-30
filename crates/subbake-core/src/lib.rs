@@ -1,3 +1,4 @@
+pub mod alignment;
 pub mod diagnostics;
 pub mod editing;
 pub mod entities;
