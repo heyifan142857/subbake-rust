@@ -9,6 +9,7 @@ use crate::{CliError, CliResult};
 
 #[cfg(feature = "agent")]
 mod agent;
+mod align;
 mod completion;
 mod edit;
 mod evaluate;
@@ -76,6 +77,7 @@ pub fn dispatch(args: Vec<String>) -> CliResult<()> {
         "batch" => translate::translate_batch(parse_batch_args(&args[1..])?),
         "evaluate" => evaluate::run(parse_evaluate_args(&args[1..])?),
         "memory" => memory::run(parse_memory_args(&args[1..])?),
+        "align" => align::run(&args[1..]),
         "qa" => qa::run(parse_qa_args(&args[1..])?),
         "project" => project::run(parse_project_args(&args[1..])?),
         "completion" => completion::run(&args[1..]),
@@ -143,6 +145,7 @@ pub(crate) fn help_text(command: &[String]) -> &'static str {
         ["batch"] => BATCH_HELP,
         ["evaluate"] => EVALUATE_HELP,
         ["memory"] | ["memory", _] => MEMORY_HELP,
+        ["align"] => ALIGN_HELP,
         ["qa"] => QA_HELP,
         ["project"] => PROJECT_HELP,
         ["transcribe"] => TRANSCRIBE_HELP,
@@ -175,6 +178,7 @@ Commands:
   batch       Translate subtitle files in a directory
   evaluate    Compare a subtitle output with a reference offline
   memory      Inspect, export, import, or prune glossary and translation memory
+  align       Review or correct subtitle timing
   qa          Inspect subtitle timing and readability without a reference
   project     Build a project manifest and consistency report
   completion  Generate shell completion scripts
@@ -211,6 +215,7 @@ Commands:
   batch       Translate subtitle files in a directory
   evaluate    Compare a subtitle output with a reference offline
   memory      Inspect, export, import, or prune glossary and translation memory
+  align       Review or correct subtitle timing
   qa          Inspect subtitle timing and readability without a reference
   project     Build a project manifest and consistency report
   completion  Generate shell completion scripts
@@ -377,6 +382,10 @@ Usage: sbake evaluate <CANDIDATE> <REFERENCE> [--json]
 Reports deterministic chrF and mechanical MQM-style structural findings.
 Use it to track regressions; it does not replace human semantic evaluation.
 "#;
+const ALIGN_HELP: &str = "Usage: sbake align <SUBTITLE> (--offset <MS> [--scale <FACTOR>] | --media <FILE> [--mode auto|forced] [--language en] [--device auto|cpu|cuda]) [--dry-run] [--accept-all] [-o PATH] [--json]
+By default only safe proposals are exported to a new .aligned file.
+";
+
 const QA_HELP: &str = r#"Inspect subtitle timing and readability without a reference
 
 Usage: sbake qa <SUBTITLE> [--json] [--fail-on <LEVEL>]
@@ -644,6 +653,25 @@ static COMMAND_SPECS: &[CommandSpec] = &[
         help: MEMORY_HELP,
         options: &["--json", "--help"],
         subcommands: &["inspect", "export", "import", "prune"],
+    },
+    CommandSpec {
+        name: "align",
+        summary: "Correct subtitle timing",
+        help: ALIGN_HELP,
+        options: &[
+            "--offset",
+            "--scale",
+            "--media",
+            "--mode",
+            "--language",
+            "--device",
+            "--dry-run",
+            "--accept-all",
+            "--output",
+            "--json",
+            "--help",
+        ],
+        subcommands: &[],
     },
     CommandSpec {
         name: "qa",
