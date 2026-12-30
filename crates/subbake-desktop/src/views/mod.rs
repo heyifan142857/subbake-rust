@@ -708,7 +708,9 @@ impl Render for Workspace {
         let width = f32::from(window.viewport_size().width);
         let left = self.left.min(width) * left_slide;
         let right = self.right.min(width) * reveal;
-        let drawer = width - left - right < 0.;
+        // Use the fully opened panel for the breakpoint to avoid changing
+        // layout halfway through an animated reveal. Resizing remains unrestricted.
+        let drawer = width - left - self.right.min(width) < 560.;
         let center = (width - left - if drawer { 0. } else { right }).max(0.);
         let term = if slide > 0. {
             let width = center;
@@ -855,7 +857,7 @@ impl Render for Workspace {
                     }
                 }),
             )
-            .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
+            .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
                 let key = &event.keystroke;
                 if key.key == "escape" && view.close_details(cx) {
                     cx.stop_propagation();
@@ -939,6 +941,10 @@ impl Render for Workspace {
                         view.translate(cx);
                     }
                 } else if key.key == "escape" {
+                    if drawer && view.agent && view.menu.is_none() {
+                        view.toggle_agent(cx);
+                        return;
+                    }
                     if view.menu.is_none()
                         && !view.options
                         && view.selected.is_none()
@@ -976,6 +982,23 @@ impl Render for Workspace {
                     .flex_1()
                     .min_h_0()
                     .child(workspace)
+                    .when(drawer && open, |el| {
+                        el.child(
+                            div()
+                                .id("drawer-backdrop")
+                                .absolute()
+                                .inset_0()
+                                .occlude()
+                                .bg(gpui::rgba(0x00000066))
+                                .on_click(cx.listener(|v, _, _, cx| {
+                                    if v.agent {
+                                        v.toggle_agent(cx)
+                                    } else if v.options {
+                                        v.toggle_options(cx)
+                                    }
+                                })),
+                        )
+                    })
                     .when(reveal > 0., |el| {
                         el.child(
                             div()
