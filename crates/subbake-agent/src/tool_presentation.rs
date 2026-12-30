@@ -131,7 +131,8 @@ fn action_label(
             }
         }
         Some(
-            ToolExecutor::Workspace
+            ToolExecutor::InspectAlignment
+            | ToolExecutor::Workspace
             | ToolExecutor::ListFiles
             | ToolExecutor::RecentTranslations
             | ToolExecutor::CandidateSubtitles
@@ -210,7 +211,8 @@ fn failure_label(executor: Option<ToolExecutor>) -> &'static str {
         Some(ToolExecutor::InspectMedia) => "Media inspection failed",
         Some(ToolExecutor::DiagnosePath | ToolExecutor::DiagnoseText) => "Diagnosis failed",
         Some(
-            ToolExecutor::Workspace
+            ToolExecutor::InspectAlignment
+            | ToolExecutor::Workspace
             | ToolExecutor::ListFiles
             | ToolExecutor::RecentTranslations
             | ToolExecutor::CandidateSubtitles

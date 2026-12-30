@@ -59,6 +59,7 @@ pub(crate) enum ToolExecutor {
     InspectMedia,
     DiagnosePath,
     DiagnoseText,
+    InspectAlignment,
     Workspace,
     ListFiles,
     SearchFiles,
@@ -673,7 +674,7 @@ pub(crate) const ALL_TOOL_HANDLERS: &[ToolHandler] = &[
         true,
         "Read the current timing review. Suggest accepting safe proposals only by setting suggest to safe. A user confirmation updates the preview, never files.",
         &[arg("suggest", StringArg, false, "safe")],
-        Workspace
+        InspectAlignment
     ),
     tool!(
         "workspace_queue",

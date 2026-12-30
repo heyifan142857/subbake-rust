@@ -109,7 +109,7 @@ impl Workspace {
         let (Some(r), Some(time)) = (&p.review, p.time()) else {
             return panel
                 .child(head)
-                .child("Choose media for automatic sync or use Manual to adjust subtitle times.");
+                .child("Choose media for sync, a timed reference subtitle, or Manual to edit cue boundaries.");
         };
         let i = p.index;
         let change = &r.preview.changes[i];
@@ -117,7 +117,11 @@ impl Workspace {
             button(
                 t,
                 "publish",
-                format!("Export {} cues", r.decisions.iter().flatten().count()),
+                format!(
+                    "Export · {}/{} accepted",
+                    r.decisions.iter().flatten().count(),
+                    r.decisions.len()
+                ),
                 ok,
             )
             .on_click(cx.listener(|v, _, _, cx| {
@@ -141,7 +145,7 @@ impl Workspace {
         let span = (time.end_ms - time.start_ms) as f32;
         let range = span + 8000. / 2_f32.powi(p.zoom as i32);
         let ratio = range / width;
-        let begin = time.start_ms as f32 - (range - span) / 2.;
+        let begin = (time.start_ms as f32 - (range - span) / 2.).max(0.);
         let mut track = row()
             .relative()
             .w(px(width))
@@ -156,6 +160,9 @@ impl Workspace {
                         ((begin - a.activity.origin as f32 + range * x as f32 / n as f32) / 20.)
                             as usize
                     };
+                    if begin + range * (j + 1) as f32 / n as f32 <= a.activity.origin as f32 {
+                        return 0;
+                    }
                     a.peaks
                         .get(pos(j)..pos(j + 1).max(pos(j) + 1).min(a.peaks.len()))
                         .unwrap_or_default()
@@ -175,10 +182,28 @@ impl Workspace {
                     .bg(t.muted)
             }));
         }
+        let mut left = (time.start_ms as f32 - begin) / ratio;
+        let mut right = left + span / ratio;
+        if let Some((_, _, handle, delta)) = self.drag_time {
+            let delta = if handle == 0 {
+                delta.max(-(time.start_ms as f32) / ratio)
+            } else {
+                delta
+            };
+            if handle != 2 {
+                left += delta
+            }
+            if handle != 1 {
+                right += delta
+            }
+        }
+        // Keep the handles and body disjoint. GPUI can dispatch a pointer
+        // event to overlapping siblings in the same draw layer.
+        let grip = ((right - left) / 3.).clamp(1., 8.);
         for (edge, x, w) in [
-            (0, (range - span) / 2. / ratio, span / ratio),
-            (1, (range - span) / 2. / ratio, 6.),
-            (2, (range + span) / 2. / ratio - 6., 6.),
+            (0, left + grip, right - left - 2. * grip),
+            (1, left, grip),
+            (2, right - grip, grip),
         ] {
             track = track.child(
                 div()
@@ -192,13 +217,26 @@ impl Workspace {
                     .cursor_pointer()
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(move |v, e: &gpui::MouseDownEvent, _, _| {
-                            v.drag_time = Some((e.position.x.into(), ratio, edge))
+                        cx.listener(move |v, e: &gpui::MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            cx.notify();
+                            v.drag_time = Some((e.position.x.into(), ratio, edge, 0.))
                         }),
                     ),
             );
         }
-        panel = panel.child(track);
+        panel = panel.child(track).child(
+            row()
+                .justify_between()
+                .text_color(t.muted)
+                .child(format!("{:.2} s", begin / 1000.))
+                .child(if let Some((_, ratio, _, delta)) = self.drag_time {
+                    format!("{:+.0} ms", ratio * delta)
+                } else {
+                    String::from("Drag the block to move · Drag either edge to trim")
+                })
+                .child(format!("{:.2} s", (begin + range) / 1000.)),
+        );
         let mut tools = row().gap_1().flex_wrap();
         for (id, label) in [
             ("prev", "‹"),

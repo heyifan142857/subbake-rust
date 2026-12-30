@@ -13,6 +13,7 @@ SubBake 起源于我看电影时的一个需求：找不到合适的中文字幕
 
 ## 从影片到双语字幕
 
+- **校准字幕时间轴**　在桌面端或终端工作台按 `F7`，或运行 `sbake align episode.srt --media episode.mkv --dry-run`。支持整体平移、自动同步、参考字幕匹配和本地 Qwen 强制对齐。[查看操作说明与实测结果](docs/alignment.md)
 - **已有字幕文件**　直接翻译 SRT、VTT、ASS/SSA、TTML/DFXP 或 TXT。支持逐句对照、离线质检和润色差异预览。
 - **视频带内嵌字幕**　通过 FFmpeg 提取字幕轨。遇到 PGS、VobSub 等位图字幕时，用 Tesseract 识别文字。
 - **只有音轨**　用本地 Qwen3-ASR 转写语音，再翻译生成的字幕。也可以只转写，保留原语言。

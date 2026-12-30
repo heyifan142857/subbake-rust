@@ -22,6 +22,7 @@ fn cli_exposes_redesigned_commands() {
     assert!(names.contains(&"runtime"));
     assert!(names.contains(&"models"));
     assert!(names.contains(&"qa"));
+    assert!(names.contains(&"align"));
     assert!(names.contains(&"project"));
     assert!(names.contains(&"memory"));
     assert!(names.contains(&"evaluate"));
@@ -334,4 +335,30 @@ fn studio_does_not_take_over_pipes_or_json() {
             "{message}"
         );
     }
+}
+
+#[test]
+fn align_json_and_no_overwrite() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let source = dir.path().join("sample.srt");
+    let output = dir.path().join("sample.aligned.srt");
+    let original = "1\n00:00:01,000 --> 00:00:02,000\nHello.\n";
+    std::fs::write(&source, original).expect("fixture");
+    let run = |opts: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_sbake"))
+            .arg("align")
+            .arg(&source)
+            .args(["--offset", "-250ms", "--json"])
+            .args(opts)
+            .output()
+            .expect("run")
+    };
+    let result = run(&["--dry-run"]);
+    let json: serde_json::Value = serde_json::from_slice(&result.stdout).expect("preview");
+    assert_eq!(json["decisions"][0]["start_ms"], 750);
+    assert!(!output.exists());
+    assert!(run(&[]).status.success());
+    assert!(output.exists());
+    assert!(!run(&[]).status.success());
+    assert_eq!(std::fs::read_to_string(source).expect("read"), original);
 }

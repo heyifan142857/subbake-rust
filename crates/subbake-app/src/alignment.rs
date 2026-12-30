@@ -133,6 +133,7 @@ pub fn analyze(req: Request, cx: &TaskContext) -> AppResult<Review> {
         }
     }
     alignment::constrain(&mut changes, &doc.format);
+    protect_skipped_neighbors(&mut changes);
     let decisions = changes
         .iter()
         .map(|r| r.safe().then_some(r.aligned))
@@ -172,7 +173,12 @@ impl Review {
         if let Some(r) = self.preview.changes.get(i) {
             let time = self.decisions[i].unwrap_or(r.aligned);
             let start_ms = time.start_ms.saturating_add_signed(left);
-            let end_ms = time.end_ms.saturating_add_signed(right);
+            // Moving a whole cue against the origin must preserve its duration.
+            let end_ms = if left == right {
+                start_ms.saturating_add(time.end_ms.saturating_sub(time.start_ms))
+            } else {
+                time.end_ms.saturating_add_signed(right)
+            };
             if start_ms < end_ms {
                 self.set(i, Some(TimeSpan { start_ms, end_ms }))
             }
@@ -255,6 +261,15 @@ fn alignment_protects_source() -> AppResult<()> {
     fs::write(&p, "1\n00:00:01,000 --> 00:00:02,000\nHello.\n")?;
     let cx = TaskContext::default();
     let mut r = analyze(Request::shift(p.clone(), 350), &cx)?;
+    r.adjust(0, -2000, -2000);
+    assert_eq!(
+        r.decisions[0],
+        Some(TimeSpan {
+            start_ms: 0,
+            end_ms: 1000
+        })
+    );
+    r.undo();
     r.adjust(0, 100, 100);
     r.undo();
     apply(&r, None, &cx)?;
@@ -295,5 +310,50 @@ fn bilingual_reference_keeps_target_words_and_flags_splits() -> AppResult<()> {
         "1\n00:00:01,000 --> 00:00:03,000\nHello world\n",
     )?;
     assert_eq!(run()?.decisions, vec![None, None]);
+    Ok(())
+}
+
+// Skipping one uncertain cue can create a conflict with a previously safe
+// neighbour. Propagate the warning until the default subset is exportable.
+fn protect_skipped_neighbors(rows: &mut [TimingChange]) {
+    let mut pending: Vec<_> = rows
+        .iter()
+        .enumerate()
+        .filter_map(|(i, r)| (!r.safe()).then_some(i))
+        .collect();
+    while let Some(i) = pending.pop() {
+        for j in [i.checked_sub(1), Some(i + 1)].into_iter().flatten() {
+            if j >= rows.len() || !rows[j].safe() {
+                continue;
+            }
+            let before = rows[i.min(j)].original;
+            let after = rows[i.max(j)].original;
+            if before.end_ms > after.start_ms {
+                continue;
+            }
+            let fixed = rows[i].original;
+            let proposed = rows[j].aligned;
+            if (j < i && proposed.end_ms > fixed.start_ms)
+                || (j > i && proposed.start_ms < fixed.end_ms)
+            {
+                rows[j]
+                    .warnings
+                    .push("Review with adjacent skipped cue".into());
+                pending.push(j);
+            }
+        }
+    }
+}
+
+#[test]
+fn skipped_cues_propagate_conflicts() -> AppResult<()> {
+    let tmp = tempfile::tempdir()?;
+    let path = tmp.path().join("adjacent.srt");
+    std::fs::write(
+        &path,
+        "1\n00:00:00,050 --> 00:00:01,000\nFirst\n\n2\n00:00:01,010 --> 00:00:02,000\nNext\n",
+    )?;
+    let r = analyze(Request::shift(path, -100), &TaskContext::default())?;
+    assert_eq!(r.render()?.1.flagged, 2);
     Ok(())
 }

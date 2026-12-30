@@ -342,18 +342,19 @@ impl Studio {
         } else {
             " SubBake ".into()
         };
-        let entries = if width >= 80 {
+        let entries = if width >= 90 {
             [
                 "o Open",
                 "F3 Settings",
                 "F4 Agent",
                 "F6 Queue",
+                "F7 Align",
                 "? Help",
                 "q Quit",
             ]
         } else {
             [
-                "? Help", "q Quit", "o Open", "F4 Agent", "F3 Setup", "F6 Queue",
+                "? Help", "q Quit", "o Open", "F4 Agent", "F3 Setup", "F6 Queue", "F7 Align",
             ]
         };
         for e in entries {
@@ -368,6 +369,8 @@ impl Studio {
     fn hints(&self, width: u16) -> String {
         let items: &[&str] = if self.help {
             &["Any key to return"]
+        } else if self.timing.visible {
+            &["Esc Close", "x Cancel", "F7 Hide", ": Command"]
         } else if self.options.show {
             &[": Command", "Esc Close", "F4 Agent", "F6 Queue"]
         } else if self.chat.visible {

@@ -5,6 +5,8 @@ older Python command shapes are not authoritative.
 
 See [Terminal Studio](terminal-studio.md) for `sbake tui [PATH]` and the optional `--tui` monitor for translate and batch.
 
+See [Subtitle alignment](alignment.md) for `sbake align`, F7 timing review and offline verification.
+
 ## What SubBake does
 
 SubBake has five primary workflows:

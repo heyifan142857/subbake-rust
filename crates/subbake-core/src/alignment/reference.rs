@@ -4,6 +4,7 @@ use crate::CancellationGuard;
 const STEPS: [(usize, usize); 5] = [(1, 1), (1, 2), (2, 1), (1, 0), (0, 1)];
 struct Cue {
     time: TimeSpan,
+    text: String,
     digits: String,
     question: bool,
 }
@@ -13,6 +14,7 @@ fn cues(doc: &SubtitleDocument) -> CoreResult<Vec<Cue>> {
         .into_iter()
         .zip(&doc.segments)
         .map(|(r, s)| Cue {
+            text: s.text.trim().to_lowercase(),
             time: r.original,
             digits: s.text.chars().filter(char::is_ascii_digit).collect(),
             question: s.text.contains(['?', '？']),
@@ -29,6 +31,9 @@ fn cost(a: &[Cue], b: &[Cue], delta: i64) -> f32 {
         + loss(a[a.len() - 1].time.end_ms, b[b.len() - 1].time.end_ms);
     if a.len() != b.len() {
         return time + 0.58;
+    }
+    if !a[0].text.is_empty() && a[0].text == b[0].text {
+        return time * 0.4;
     }
     time + if a[0].digits != b[0].digits { 0.85 } else { 0. }
         + if a[0].question != b[0].question {

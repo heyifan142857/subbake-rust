@@ -141,3 +141,27 @@ impl Panel {
         Ok(())
     }
 }
+
+#[test]
+fn suggestions_detect_stale_review_and_undo_as_one_action() -> subbake_app::AppResult<()> {
+    use subbake_app::{
+        TaskContext,
+        alignment::{Request, analyze},
+    };
+    let tmp = tempfile::tempdir()?;
+    let path = tmp.path().join("episode.srt");
+    std::fs::write(&path, "1\n00:00:01,000 --> 00:00:02,000\nHello\n")?;
+    let mut panel = Panel::default();
+    panel.open(
+        Box::new(analyze(Request::shift(path, 100), &TaskContext::default())?),
+        0,
+    );
+    let old = panel.snapshot();
+    panel.review.as_mut().expect("review").adjust(0, 50, 50);
+    assert!(panel.confirm(old).is_err());
+    panel.confirm(panel.snapshot()).expect("apply");
+    assert_eq!(panel.time().expect("cue").start_ms, 1100);
+    panel.review.as_mut().expect("review").undo();
+    assert_eq!(panel.time().expect("cue").start_ms, 1150);
+    Ok(())
+}

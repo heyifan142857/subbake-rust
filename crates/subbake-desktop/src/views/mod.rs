@@ -34,7 +34,7 @@ use std::path::PathBuf;
 const BAR_HEIGHT: f32 = 34.;
 pub struct Workspace {
     timing: subbake_runtime::alignment::Panel,
-    drag_time: Option<(f32, f32, usize)>,
+    drag_time: Option<(f32, f32, usize, f32)>,
     terminal: dock::Terminal,
     app_menu: Option<launcher::MenuState>,
     media: Option<media::Prompt>,
@@ -809,6 +809,11 @@ impl Render for Workspace {
             .text_sm()
             .track_focus(&self.focus)
             .on_mouse_move(cx.listener(|v, e: &gpui::MouseMoveEvent, window, cx| {
+                if let Some((x, _, _, delta)) = &mut v.drag_time {
+                    *delta = f32::from(e.position.x) - *x;
+                    cx.notify();
+                    return;
+                }
                 if v.terminal.resize_split(e) {
                     cx.notify();
                     return;
@@ -858,9 +863,10 @@ impl Render for Workspace {
             .on_mouse_up(
                 gpui::MouseButton::Left,
                 cx.listener(|v, e: &gpui::MouseUpEvent, w, cx| {
-                    if let Some((x, ratio, edge)) = v.drag_time.take()
+                    if let Some((x, ratio, edge, _)) = v.drag_time.take()
                         && let Some(r) = &mut v.timing.review
                     {
+                        cx.notify();
                         let ms = ((f32::from(e.position.x) - x) * ratio).round() as i64;
                         if ms != 0 {
                             r.adjust(

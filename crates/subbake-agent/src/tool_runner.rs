@@ -52,7 +52,7 @@ impl ToolRunner {
         let args = call.arguments();
         let executor = call.executor();
 
-        if name == "inspect_alignment" {
+        if executor == ToolExecutor::InspectAlignment {
             let s = engine
                 .timing_snapshot
                 .as_ref()
