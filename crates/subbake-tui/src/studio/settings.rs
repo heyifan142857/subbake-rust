@@ -49,6 +49,9 @@ impl Studio {
         let (name, arg) = v.trim().split_once(' ').unwrap_or((v.trim(), ""));
         let arg = arg.trim();
         match name {
+            "align" => return self.align("Auto media", arg),
+            "shift" => return self.align("Shift ms", arg),
+            "forced" => return self.align("Qwen media", arg),
             "reload" => return self.start(Command::Load),
             "open" if !arg.is_empty() => return self.open(arg.into()),
             "models" => return self.start(Command::Models(List, String::new())),

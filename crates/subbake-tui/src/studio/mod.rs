@@ -16,12 +16,14 @@ use subbake_runtime::{
     tasks::{self, Active, Command, Outcome, Update},
 };
 
+mod alignment;
 mod chat;
 mod reader;
 mod series;
 mod settings;
 #[derive(Default)]
 struct Studio {
+    timing: subbake_runtime::alignment::Panel,
     options: settings::Options,
     chat: chat::Chat,
     queue: series::Browser,
@@ -144,7 +146,12 @@ impl Studio {
     }
     fn done(&mut self, out: Outcome) {
         match out {
-            Outcome::Aligned(_) => self.status = "Alignment ready".into(),
+            Outcome::Aligned(r) => {
+                self.options.show = false;
+                self.timing
+                    .open(r, self.reader.current().map_or(0, |t| t.row));
+                self.status = "Alignment ready".into()
+            }
             Outcome::Published(p) => self.status = format!("Saved {}", p.display()),
             Outcome::Config(c) => {
                 self.config = Some(*c);
@@ -245,6 +252,7 @@ impl Studio {
     }
     fn submit(&mut self, p: &str, v: String) {
         match p {
+            "Auto media" | "Qwen media" | "Shift ms" => self.align(p, &v),
             "Open" => self.open(v.into()),
             "Command" => self.command(&v),
             "Agent" => self.send(v),
@@ -286,6 +294,16 @@ impl Studio {
             return;
         }
         match k.code {
+            K::F(7) => {
+                self.options.show = false;
+                self.timing.visible = !self.timing.visible;
+                self.timing.stop()
+            }
+            _ if self.timing.visible
+                && !matches!(k.code, K::Char('q' | 'x' | ':' | '?') | K::F(1)) =>
+            {
+                self.timing_key(k.code)
+            }
             K::Char('q') => self.stop(),
             K::F(1) | K::Char('?') => self.help = true,
             K::F(3) => self.options.show = !self.options.show,
@@ -418,7 +436,14 @@ impl Studio {
             Paragraph::new(self.header(bar.width)).style(self.accent()),
             bar,
         );
-        if self.options.show && !self.help {
+        if self.timing.review.as_ref().is_some_and(|r| {
+            Some(&r.preview.source) != self.reader.current().map(|t| &t.doc.input.document.path)
+        }) {
+            self.timing = Default::default()
+        }
+        if self.timing.visible && !self.help {
+            self.timeline(f, body)
+        } else if self.options.show && !self.help {
             self.settings(f, body)
         } else if self.help {
             f.render_widget(
@@ -506,7 +531,7 @@ impl Studio {
         }
     }
 }
-const HELP: &str = "F3 Settings · : Command · F4 Agent · i Compose · @cue @Issues @Glossary @S01E01 · /new /history /resume ID /undo · Y Approve · N Reject\nF6 Episodes · Enter Preview · s Source · F5 Current · a All · S Season · Space Mark · m Marked · p Pause/resume · X Cancel queue · R Retry · + Prioritize\no Open file or folder   [ ] Tabs   w Close   / Find   n Next issue   F5 Translate   d Destination   F2 Edit translation   u Undo   r Redo   x Cancel task   Esc Dismiss input   q Quit";
+const HELP: &str = "F7 Align · F3 Settings · : Command · F4 Agent · i Compose · @cue @Issues @Glossary @S01E01 · /new /history /resume ID /undo · Y Approve · N Reject\nF6 Episodes · Enter Preview · s Source · F5 Current · a All · S Season · Space Mark · m Marked · p Pause/resume · X Cancel queue · R Retry · + Prioritize\no Open file or folder   [ ] Tabs   w Close   / Find   n Next issue   F5 Translate   d Destination   F2 Edit translation   u Undo   r Redo   x Cancel task   Esc Dismiss input   q Quit";
 pub(crate) fn ratio(a: &Active) -> f64 {
     a.progress
         .as_ref()
