@@ -1,3 +1,4 @@
+pub mod alignment;
 // Media transcription through the local Qwen3-ASR sidecar.
 //
 // Orchestration: ffmpeg audio extraction (video-only) → backend transcribe → render.
@@ -1141,6 +1142,23 @@ fn prepare_audio_with_programs(
         return Ok(PreparedAudio::borrowed(media_path, duration_ms));
     }
 
+    normalize_audio(
+        media_path,
+        settings,
+        cancellation,
+        progress,
+        ffmpeg,
+        ffprobe,
+    )
+}
+fn normalize_audio(
+    media_path: &Path,
+    settings: &TranscriptionSettings,
+    cancellation: &CancellationGuard,
+    progress: &SharedProgress,
+    ffmpeg: &Path,
+    ffprobe: &Path,
+) -> AdapterResult<PreparedAudio> {
     let audio_info = probe_audio_info(ffprobe, media_path, cancellation)?;
     validate_audio_decodable(ffmpeg, media_path, &audio_info.codec, cancellation)?;
     let runtime_dir = settings

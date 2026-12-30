@@ -1,4 +1,5 @@
 //! Timing-only transformations. Keep original cue order, including ASS layers.
+pub mod sync;
 pub use crate::transcription::TimeSpan;
 use crate::{CoreError, CoreResult, SubtitleDocument, formats::parse_document_text};
 use regex::Regex;
