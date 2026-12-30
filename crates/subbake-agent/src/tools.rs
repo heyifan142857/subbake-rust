@@ -665,6 +665,17 @@ pub(crate) const ALL_TOOL_HANDLERS: &[ToolHandler] = &[
         DiagnoseText
     ),
     tool!(
+        "inspect_alignment",
+        Browse,
+        false,
+        false,
+        true,
+        true,
+        "Read the current timing review. Suggest accepting safe proposals only by setting suggest to safe. A user confirmation updates the preview, never files.",
+        &[arg("suggest", StringArg, false, "safe")],
+        Workspace
+    ),
+    tool!(
         "workspace_queue",
         Browse,
         false,
@@ -845,6 +856,7 @@ fn tool_is_available_for(
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ToolRegistry {
     pub workspace: bool,
+    pub alignment: bool,
     capabilities: subbake_adapters::platform::CapabilitySet,
 }
 
@@ -853,11 +865,13 @@ impl ToolRegistry {
         Self {
             capabilities,
             workspace: false,
+            alignment: false,
         }
     }
 
     pub(crate) fn is_available(self, spec: &ToolSpec) -> bool {
-        (spec.name != "workspace_queue" || self.workspace)
+        (spec.name != "inspect_alignment" || self.alignment)
+            && (spec.name != "workspace_queue" || self.workspace)
             && tool_is_available_for(spec, self.capabilities)
     }
 

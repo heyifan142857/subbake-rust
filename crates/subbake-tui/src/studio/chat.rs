@@ -99,6 +99,14 @@ impl Chat {
                 "\nQueue suggestion: {a:?} · Y Confirm · N Dismiss"
             ))
         }
+        if self.review.is_none()
+            && self
+                .engine
+                .as_ref()
+                .is_some_and(AgentEngine::timing_pending)
+        {
+            text.push_str("\nReset preview to safe timings? Y Confirm · N Dismiss")
+        }
         let p = Paragraph::new(text)
             .wrap(Wrap { trim: false })
             .block(Block::bordered().title(" Agent ").title_bottom(hint));
@@ -111,6 +119,19 @@ impl Chat {
 }
 impl Studio {
     pub(super) fn chat_key(&mut self, k: K) {
+        if self.chat.review.is_none()
+            && let Some(e) = &mut self.chat.engine
+            && e.timing_pending()
+            && matches!(k, K::Char('Y' | 'N'))
+        {
+            let prev = e.take_timing();
+            if k == K::Char('Y')
+                && let Err(msg) = self.timing.confirm(prev)
+            {
+                self.status = msg.into()
+            }
+            return;
+        }
         if self.chat.review.is_none()
             && let (Some(e), Some(s)) = (&mut self.chat.engine, &mut self.queue.series)
             && e.queue_suggestion().is_some()
@@ -193,6 +214,7 @@ impl Studio {
         }
         let cancel = CancellationToken::default();
         let turn = Turn {
+            timing: self.timing.snapshot(),
             queue: series.map(subbake_runtime::agent::snapshot),
             root,
             config: c.path.clone(),

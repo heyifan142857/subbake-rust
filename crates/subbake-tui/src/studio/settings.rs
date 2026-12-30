@@ -52,6 +52,16 @@ impl Studio {
             "align" => return self.align("Auto media", arg),
             "shift" => return self.align("Shift ms", arg),
             "forced" => return self.align("Qwen media", arg),
+            "sync" if matches!(arg, "on" | "off") => {
+                if let Some(s) = &mut self.queue.series {
+                    s.settings.auto_sync = arg == "on";
+                    self.status = format!("Queue sync {arg}");
+                    self.persist()
+                } else {
+                    self.status = "Open a workspace first".into()
+                }
+                return;
+            }
             "reload" => return self.start(Command::Load),
             "open" if !arg.is_empty() => return self.open(arg.into()),
             "models" => return self.start(Command::Models(List, String::new())),

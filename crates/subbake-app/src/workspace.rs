@@ -66,6 +66,7 @@ pub struct Episode {
 #[derive(Clone, Default, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WorkspaceSettings {
+    pub auto_sync: bool,
     pub version: Option<u32>,
     pub speech: SpeechOptions,
     pub profile: Option<String>,
@@ -104,6 +105,7 @@ fn discover(root: &Path, dir: &Path, files: &mut Vec<PathBuf>, cx: &TaskContext)
         let name = entry.file_name().to_string_lossy().to_lowercase();
         if name.starts_with('.')
             || name == "subbake output"
+            || name.contains(".aligned.")
             || name.contains(".translated.")
             || name.contains(".bilingual.")
             || name.contains(".source.")
@@ -390,6 +392,7 @@ pub struct JobResult {
     pub approximate: bool,
 }
 pub struct JobRequest {
+    pub auto_sync: bool,
     pub speech: SpeechOptions,
     pub root: PathBuf,
     pub episode: Episode,
@@ -513,6 +516,43 @@ impl JobRequest {
             self.settings.storage.glossary_path = Some(glossary);
         }
         let original = match source {
+            EpisodeSource::Subtitle(_) if self.auto_sync => {
+                let mut media = self.episode.choices.iter().filter_map(|s| {
+                    if let EpisodeSource::Media(p) = s {
+                        Some(self.root.join(p))
+                    } else {
+                        None
+                    }
+                });
+                let path = media
+                    .next()
+                    .ok_or_else(|| invalid("Sync requires matching media"))?;
+                if media.next().is_some() || !path.canonicalize()?.starts_with(&self.root) {
+                    return Err(invalid("Review ambiguous media before syncing"));
+                }
+                let target = dir.join(format!(
+                    "{name}.aligned.{}",
+                    input
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .ok_or_else(|| invalid("Missing subtitle extension"))?
+                ));
+                let review =
+                    crate::alignment::analyze(crate::alignment::Request::sync(input, path), cx)?;
+                if review.decisions.contains(&None) {
+                    return Err(invalid("Timing needs review in F7 before translation"));
+                }
+                if target.try_exists()? {
+                    if target.is_symlink() || fs::read(&target)? != review.render()?.0.as_bytes() {
+                        return Err(invalid(
+                            "Existing alignment differs. Review before retrying.",
+                        ));
+                    }
+                } else {
+                    crate::alignment::apply(&review, Some(&target), cx)?;
+                }
+                target
+            }
             EpisodeSource::Subtitle(_) => input,
             track => {
                 let final_path = dir.join(format!("{name}.source.srt"));
@@ -630,6 +670,7 @@ mod tests {
         }
         fs::write(root.join("S01E01.ja.srt"), "")?;
         fs::write(root.join("S01E90.translated.srt"), "")?;
+        fs::write(root.join("S01E89.aligned.srt"), "")?;
         fs::create_dir(root.join(OUTPUT))?;
         fs::write(root.join(OUTPUT).join("S01E88.srt"), "")?;
         let cx = TaskContext::default();
@@ -667,6 +708,7 @@ mod tests {
             .resolve(None, Default::default())?
             .0;
         let job = || JobRequest {
+            auto_sync: false,
             speech: SpeechOptions::default(),
             root: w.root.clone(),
             episode: w.snapshot.episodes[0].clone(),
@@ -713,6 +755,7 @@ mod tests {
             let e = &mut w.snapshot.episodes[i];
             assert_eq!(w.snapshot.queue.start_next().as_ref(), Some(&e.id));
             let job = JobRequest {
+                auto_sync: false,
                 root: w.root.clone(),
                 episode: e.clone(),
                 settings: settings.clone(),

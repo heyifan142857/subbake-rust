@@ -89,6 +89,7 @@ impl Workspace {
         }
         let cancel = CancellationToken::default();
         let turn = Turn {
+            timing: self.timing.snapshot(),
             queue: self.series.as_deref().map(subbake_runtime::agent::snapshot),
             root,
             config: c.path.clone(),
@@ -387,6 +388,41 @@ impl Workspace {
                     ),
             );
         }
+        if chat
+            .engine
+            .as_ref()
+            .is_some_and(AgentEngine::timing_pending)
+        {
+            return panel.child(
+                row()
+                    .gap_1()
+                    .child("Reset to safe timings?")
+                    .child(
+                        button(t, "reject-sync", "Dismiss", true).on_click(cx.listener(
+                            |v, _, _, cx| {
+                                if let Some(e) = &mut v.chat.engine {
+                                    e.take_timing();
+                                }
+                                cx.notify()
+                            },
+                        )),
+                    )
+                    .child(
+                        button(t, "accept-sync", "Preview", self.idle()).on_click(cx.listener(
+                            |v, _, _, cx| {
+                                if let Some(e) = &mut v.chat.engine {
+                                    if let Err(msg) = v.timing.confirm(e.take_timing()) {
+                                        v.chat.error = Some(msg.into())
+                                    } else {
+                                        v.terminal.visible = false
+                                    }
+                                }
+                                cx.notify()
+                            },
+                        )),
+                    ),
+            );
+        }
         if let Some(action) = chat.engine.as_ref().and_then(AgentEngine::queue_suggestion) {
             return panel.child(
                 row()
@@ -567,6 +603,7 @@ mod tests {
         let mut e = AgentEngine::new(root.clone()).expect("engine");
         e.start_session().expect("session");
         let turn = |action| Turn {
+            timing: None,
             queue: None,
             root: root.clone(),
             config: root.join("config.toml"),

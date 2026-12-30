@@ -84,3 +84,60 @@ impl Drop for Panel {
         self.stop()
     }
 }
+
+impl Panel {
+    pub fn snapshot(&self) -> Option<String> {
+        use std::hash::{Hash, Hasher};
+        let r = self.review.as_ref()?;
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        r.preview.source.hash(&mut h);
+        for (row, d) in r.preview.changes.iter().zip(&r.decisions) {
+            (
+                row.original.start_ms,
+                row.original.end_ms,
+                row.aligned.start_ms,
+                row.aligned.end_ms,
+                &row.warnings,
+                d.as_ref().map(|t| (t.start_ms, t.end_ms)),
+            )
+                .hash(&mut h)
+        }
+        let mut s = format!(
+            "Preview {} · {} cues · {} flagged · fit {:?}",
+            h.finish(),
+            r.decisions.len(),
+            r.preview.changes.iter().filter(|c| !c.safe()).count(),
+            r.preview.fit
+        );
+        for (i, c) in r
+            .preview
+            .changes
+            .iter()
+            .enumerate()
+            .skip(self.index.saturating_sub(10))
+            .take(24)
+        {
+            s.push_str(&format!(
+                "\n#{} {}-{} to {}-{} ms {:?}",
+                i + 1,
+                c.original.start_ms,
+                c.original.end_ms,
+                c.aligned.start_ms,
+                c.aligned.end_ms,
+                c.warnings
+            ))
+        }
+        Some(s)
+    }
+    pub fn confirm(&mut self, s: Option<String>) -> Result<(), &'static str> {
+        if s.is_none() || s != self.snapshot() {
+            return Err("Timing preview changed. Request a new review.");
+        }
+        let Some(r) = &mut self.review else {
+            return Err("Missing review");
+        };
+        r.select(false);
+        self.visible = true;
+        Ok(())
+    }
+}

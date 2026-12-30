@@ -67,6 +67,7 @@ pub fn next(
     };
     ep.state = JobState::Running;
     let job = JobRequest {
+        auto_sync: s.settings.auto_sync,
         speech: speech.clone(),
         root: s.root.clone(),
         episode: ep.clone(),

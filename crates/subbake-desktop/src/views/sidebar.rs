@@ -231,6 +231,29 @@ impl Workspace {
                         cx.notify();
                     }))
             })));
+        if let Some(s) = &self.series {
+            let enabled = s.settings.auto_sync;
+            fields = fields.child(
+                button(
+                    t,
+                    "sync-season",
+                    if enabled {
+                        "Queue · Auto sync on"
+                    } else {
+                        "Queue · Auto sync off"
+                    },
+                    self.idle(),
+                )
+                .when(enabled, |b| b.bg(t.tint).text_color(t.accent))
+                .on_click(cx.listener(|v, _, _, cx| {
+                    if let Some(s) = &mut v.series {
+                        s.settings.auto_sync = !s.settings.auto_sync;
+                        v.persist();
+                        cx.notify()
+                    }
+                })),
+            );
+        }
         let bilingual = settings.output.bilingual;
         fields = fields.child(
             button(

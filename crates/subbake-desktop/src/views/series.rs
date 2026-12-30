@@ -39,6 +39,7 @@ impl Workspace {
         if let (Some(s), Some(c)) = (&mut self.series, &self.session.config) {
             let o = &c.overrides;
             s.settings = WorkspaceSettings {
+                auto_sync: s.settings.auto_sync,
                 version: Some(1),
                 speech: self.local.speech.clone(),
                 profile: c.profile.clone(),

@@ -52,6 +52,23 @@ impl ToolRunner {
         let args = call.arguments();
         let executor = call.executor();
 
+        if name == "inspect_alignment" {
+            let s = engine
+                .timing_snapshot
+                .as_ref()
+                .ok_or_else(|| AgentError::invalid_state("No timing review"))?;
+            if let Some(action) = args.get("suggest").and_then(JsonValue::as_str) {
+                if action != "safe" {
+                    return Err(AgentError::invalid_input("Expected safe"));
+                }
+                engine.timing_pending = true;
+                return Ok(crate::tool_execution::observation(
+                    name,
+                    "Pending user approval. Nothing saved.".into(),
+                ));
+            }
+            return Ok(crate::tool_execution::observation(name, s.clone()));
+        }
         if executor == ToolExecutor::Workspace {
             use crate::engine::QueueSuggestion::*;
             let snapshot = engine
@@ -324,4 +341,20 @@ fn workspace_suggestions_require_a_host_and_do_not_execute() {
         Some(("paused".into(), crate::engine::QueueSuggestion::All))
     );
     assert!(e.take_queue_suggestion().is_none());
+}
+
+#[test]
+fn timing_proposal_is_host_scoped_and_single_use() {
+    let dir = tempfile::tempdir().expect("root");
+    let mut e = AgentEngine::new(dir.path().into()).expect("engine");
+    let args = serde_json::json!({"suggest":"safe"});
+    assert!(e.run_tool("inspect_alignment", &args).is_err());
+    e.set_timing(Some("draft".into()));
+    assert!(
+        e.run_tool("inspect_alignment", &serde_json::json!({"suggest":"write"}))
+            .is_err()
+    );
+    e.run_tool("inspect_alignment", &args).expect("proposal");
+    assert_eq!(e.take_timing().as_deref(), Some("draft"));
+    assert_eq!(e.take_timing(), None);
 }

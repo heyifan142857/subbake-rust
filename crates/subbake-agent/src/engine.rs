@@ -283,6 +283,8 @@ impl EngineObserver for StreamingObserver {
 
 /// The headless agent engine.
 pub struct AgentEngine {
+    pub(crate) timing_snapshot: Option<String>,
+    pub(crate) timing_pending: bool,
     pub(crate) queue_snapshot: Option<String>,
     pub(crate) suggestion: Option<QueueSuggestion>,
     pub(crate) project_root: PathBuf,
@@ -352,6 +354,21 @@ pub enum QueueSuggestion {
     All,
 }
 impl AgentEngine {
+    pub fn set_timing(&mut self, s: Option<String>) {
+        self.tool_registry.alignment = s.is_some();
+        self.timing_snapshot = s;
+        self.timing_pending = false
+    }
+    pub fn timing_pending(&self) -> bool {
+        self.timing_pending
+    }
+    pub fn take_timing(&mut self) -> Option<String> {
+        if !self.timing_pending {
+            return None;
+        }
+        self.timing_pending = false;
+        self.timing_snapshot.take()
+    }
     pub fn set_queue_snapshot(&mut self, s: Option<String>) {
         self.tool_registry.workspace = s.is_some();
         self.queue_snapshot = s;
@@ -393,6 +410,8 @@ impl AgentEngine {
             pending_native_continuation: None,
             runtime_policy: AgentRuntimePolicy::default(),
             services,
+            timing_snapshot: None,
+            timing_pending: false,
             queue_snapshot: None,
             suggestion: None,
             tool_registry: ToolRegistry::new(capabilities),

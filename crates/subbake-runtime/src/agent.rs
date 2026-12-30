@@ -23,6 +23,7 @@ pub enum Action {
     Undo,
 }
 pub struct Turn {
+    pub timing: Option<String>,
     pub queue: Option<String>,
     pub root: PathBuf,
     pub config: PathBuf,
@@ -120,9 +121,11 @@ impl Turn {
             }
         };
         e = e.with_observer(Box::new(Observer(tx.clone())));
+        e.set_timing(turn.timing.clone());
         e.set_queue_snapshot(turn.queue.clone());
         let result = turn.execute(&mut e);
         if result.is_err() {
+            e.set_timing(None);
             e.set_queue_snapshot(None)
         }
         tx.close();
