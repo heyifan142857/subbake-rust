@@ -32,7 +32,14 @@ impl Workspace {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Select matching media".into()),
+            prompt: Some(
+                if matches!(req.mode, Mode::Reference) {
+                    "Select timed reference subtitles"
+                } else {
+                    "Select matching media"
+                }
+                .into(),
+            ),
         });
         cx.spawn(async move |this, cx| {
             let result = picker.await;
@@ -71,6 +78,10 @@ impl Workspace {
             .child(
                 button(t, "sync", "Auto sync…", ok)
                     .on_click(cx.listener(|v, _, _, cx| v.timing_request(Mode::AutoSync, cx))),
+            )
+            .child(
+                button(t, "reference", "Reference…", ok)
+                    .on_click(cx.listener(|v, _, _, cx| v.timing_request(Mode::Reference, cx))),
             )
             .child(
                 button(t, "spoken", format!("Speech · {}", p.language()), ok).on_click(

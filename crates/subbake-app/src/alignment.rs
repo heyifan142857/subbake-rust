@@ -25,6 +25,7 @@ use subbake_core::{
 #[derive(Debug, Clone)]
 pub enum Mode {
     Shift { offset_ms: i64, scale: f64 },
+    Reference,
     AutoSync,
     Forced { language: String, device: String },
 }
@@ -98,6 +99,13 @@ pub fn analyze(req: Request, cx: &TaskContext) -> AppResult<Review> {
                 return Err(AppError::invalid_input("Scale must be between 0.25 and 4"));
             }
             alignment::shift(&mut changes, offset_ms, scale)
+        }
+        Mode::Reference => {
+            let path = req
+                .media
+                .ok_or_else(|| AppError::invalid_input("Select a timed reference subtitle"))?;
+            let reference = parse_document_text(&path, &fs::read_to_string(&path)?, None)?;
+            alignment::reference::transfer(&doc, &reference, &mut changes, &cx.cancellation)?;
         }
         mode => {
             let media = req
@@ -254,5 +262,38 @@ fn alignment_protects_source() -> AppResult<()> {
     assert!(apply(&r, None, &cx).is_err());
     fs::write(&p, "changed")?;
     assert!(apply(&r, Some(&tmp.path().join("x.srt")), &cx).is_err());
+    Ok(())
+}
+
+#[test]
+fn bilingual_reference_keeps_target_words_and_flags_splits() -> AppResult<()> {
+    let tmp = tempfile::tempdir()?;
+    let subtitle = tmp.path().join("zh.srt");
+    let reference = tmp.path().join("en.srt");
+    fs::write(
+        &subtitle,
+        "1\n00:00:01,000 --> 00:00:02,000\n你好\n\n2\n00:00:02,000 --> 00:00:03,000\n世界\n",
+    )?;
+    let run = || {
+        analyze(
+            Request {
+                subtitle: subtitle.clone(),
+                media: Some(reference.clone()),
+                mode: Mode::Reference,
+            },
+            &TaskContext::default(),
+        )
+    };
+    fs::write(
+        &reference,
+        "1\n00:00:01,500 --> 00:00:02,500\nHello\n\n2\n00:00:02,500 --> 00:00:03,500\nworld\n",
+    )?;
+    let (out, report) = run()?.render()?;
+    assert!(out.contains("01,500") && out.contains("你好") && report.accepted == 2);
+    fs::write(
+        &reference,
+        "1\n00:00:01,000 --> 00:00:03,000\nHello world\n",
+    )?;
+    assert_eq!(run()?.decisions, vec![None, None]);
     Ok(())
 }

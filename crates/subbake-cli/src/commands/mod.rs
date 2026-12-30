@@ -382,7 +382,7 @@ Usage: sbake evaluate <CANDIDATE> <REFERENCE> [--json]
 Reports deterministic chrF and mechanical MQM-style structural findings.
 Use it to track regressions; it does not replace human semantic evaluation.
 "#;
-const ALIGN_HELP: &str = "Usage: sbake align <SUBTITLE> (--offset <MS> [--scale <FACTOR>] | --media <FILE> [--mode auto|forced] [--language en] [--device auto|cpu|cuda]) [--dry-run] [--accept-all] [-o PATH] [--json]
+const ALIGN_HELP: &str = "Usage: sbake align <SUBTITLE> (--offset <MS> [--scale <FACTOR>] | --reference <SUBTITLE> | --media <FILE> [--mode auto|forced] [--language en] [--device auto|cpu|cuda]) [--dry-run] [--accept-all] [-o PATH] [--json]
 By default only safe proposals are exported to a new .aligned file.
 ";
 
@@ -659,6 +659,7 @@ static COMMAND_SPECS: &[CommandSpec] = &[
         summary: "Correct subtitle timing",
         help: ALIGN_HELP,
         options: &[
+            "--reference",
             "--offset",
             "--scale",
             "--media",

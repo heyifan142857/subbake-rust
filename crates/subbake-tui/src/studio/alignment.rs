@@ -19,6 +19,11 @@ impl Studio {
                 };
                 Request::shift(path, ms)
             }
+            "Reference" => Request {
+                subtitle: path,
+                media: Some(arg.into()),
+                mode: subbake_app::alignment::Mode::Reference,
+            },
             "Qwen media" => Request {
                 subtitle: path,
                 media: Some(arg.into()),
@@ -35,6 +40,7 @@ impl Studio {
                 p.visible = false;
                 p.stop()
             }
+            K::Char('r') => self.ask("Reference"),
             K::Char('m') => self.ask("Auto media"),
             K::Char('f') => self.ask("Qwen media"),
             K::Char('s') => self.ask("Shift ms"),
@@ -71,7 +77,7 @@ impl Studio {
         let mut lines = vec![
             Line::styled(
                 format!(
-                    " m Auto sync · s Shift · f Qwen · l Language [{}] · Esc Close",
+                    " r Reference · m Auto sync · s Shift · f Qwen · l Language [{}] · Esc Close",
                     p.language()
                 ),
                 self.accent(),

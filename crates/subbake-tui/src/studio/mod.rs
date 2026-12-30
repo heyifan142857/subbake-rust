@@ -252,7 +252,7 @@ impl Studio {
     }
     fn submit(&mut self, p: &str, v: String) {
         match p {
-            "Auto media" | "Qwen media" | "Shift ms" => self.align(p, &v),
+            "Reference" | "Auto media" | "Qwen media" | "Shift ms" => self.align(p, &v),
             "Open" => self.open(v.into()),
             "Command" => self.command(&v),
             "Agent" => self.send(v),

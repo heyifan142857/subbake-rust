@@ -49,6 +49,7 @@ impl Studio {
         let (name, arg) = v.trim().split_once(' ').unwrap_or((v.trim(), ""));
         let arg = arg.trim();
         match name {
+            "reference" => return self.align("Reference", arg),
             "align" => return self.align("Auto media", arg),
             "shift" => return self.align("Shift ms", arg),
             "forced" => return self.align("Qwen media", arg),
