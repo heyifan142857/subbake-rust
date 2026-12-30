@@ -40,7 +40,11 @@ impl Reader {
         let [tabs, main, detail] = Layout::vertical([
             Constraint::Length(1),
             Constraint::Min(0),
-            Constraint::Length(4),
+            Constraint::Length(if d.pair().is_some() && a.height >= 14 {
+                6
+            } else {
+                4
+            }),
         ])
         .areas(a);
         let name = d
@@ -61,13 +65,21 @@ impl Reader {
             .bold(),
             tabs,
         );
-        let start = t.row.saturating_sub(main.height as usize / 2);
+
         let translated = |i: usize| {
             d.pair()?
                 .translated
                 .get(i)
                 .filter(|v| v.id == seg[i].id)
                 .map(|v| v.text.as_str())
+        };
+        let stacked = main.width < 70 && d.pair().is_some();
+        let start = if stacked {
+            t.row
+                .saturating_sub(main.height.saturating_sub(1) as usize / 4)
+        } else {
+            t.row
+                .saturating_sub(main.height.saturating_sub(1) as usize / 2)
         };
         let rows = seg
             .iter()
@@ -76,24 +88,48 @@ impl Reader {
             .take(main.height as usize)
             .map(|(i, s)| {
                 let mark = if d.flagged.contains(&s.id) { "!" } else { " " };
-                let row = Row::new([
-                    format!("{mark}{}", s.start.as_deref().unwrap_or(&s.id)),
-                    s.text.replace('\n', " "),
-                    translated(i).unwrap_or("").replace('\n', " "),
-                ]);
+                let time = s.start.as_deref().unwrap_or(&s.id);
+                let original = s.text.replace('\n', " ");
+                let translation = translated(i).unwrap_or("").replace('\n', " ");
+                let row = if stacked {
+                    let short = time.split([',', '.']).next().unwrap_or(time);
+                    Row::new([
+                        format!("{mark}{short}"),
+                        format!("{original}\n{translation}"),
+                        String::new(),
+                    ])
+                    .height(2)
+                } else {
+                    Row::new([format!("{mark}{time}"), original, translation])
+                };
                 if i == t.row { row.reversed() } else { row }
             });
-        let ratio = if d.pair().is_some() { 50 } else { 100 };
+        let ratio = if d.pair().is_some() && !stacked {
+            50
+        } else {
+            100
+        };
         f.render_widget(
             Table::new(
                 rows,
                 [
-                    Constraint::Length(14),
+                    Constraint::Length(if stacked { 9 } else { 14 }),
                     Constraint::Percentage(ratio),
                     Constraint::Percentage(100 - ratio),
                 ],
             )
-            .header(Row::new([" TIME", "ORIGINAL", "TRANSLATION"]).yellow()),
+            .header(
+                Row::new([
+                    " TIME",
+                    if stacked {
+                        "ORIGINAL / TRANSLATION"
+                    } else {
+                        "ORIGINAL"
+                    },
+                    "TRANSLATION",
+                ])
+                .yellow(),
+            ),
             main,
         );
         if let Some(s) = seg.get(t.row) {
@@ -108,9 +144,12 @@ impl Reader {
                 .collect::<Vec<_>>()
                 .join(" · ");
             f.render_widget(
-                Paragraph::new(format!("{}   {}", s.text, translated(t.row).unwrap_or("")))
-                    .wrap(Wrap { trim: false })
-                    .block(Block::bordered().title(format!(" #{}  {issue}", s.id))),
+                Paragraph::new(vec![
+                    Line::raw(s.text.replace('\n', " ")),
+                    Line::raw(translated(t.row).unwrap_or("").replace('\n', " ")).cyan(),
+                ])
+                .wrap(Wrap { trim: false })
+                .block(Block::bordered().title(format!(" #{}  {issue}", s.id))),
                 detail,
             )
         }

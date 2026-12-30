@@ -52,16 +52,34 @@ impl Browser {
             q.pending.len(),
             q.running.as_ref().and(d).map(|v| (v.elapsed, v.remaining)),
         );
-        let title = format!(
-            " {} · {} done · {} queued · ETA {} · {} ",
-            s.root.file_name().unwrap_or_default().to_string_lossy(),
-            eps.iter()
-                .filter(|e| e.state == JobState::Completed)
-                .count(),
-            q.pending.len(),
-            eta.map_or("—".into(), |d| format!("{}s", d.as_secs())),
-            if q.enabled { "Active" } else { "Paused" }
+        let done = eps
+            .iter()
+            .filter(|e| e.state == JobState::Completed)
+            .count();
+        let state = match (q.running.is_some(), q.pending.is_empty(), q.enabled) {
+            (false, true, _) if done > 0 && done == eps.len() => "Complete",
+            (false, true, _) => "Idle",
+            (true, _, false) => "Pausing",
+            (_, _, true) => "Active",
+            _ => "Paused",
+        };
+        let mut title = format!(
+            " {state} · {done}/{} done · {} queued ",
+            eps.len(),
+            q.pending.len()
         );
+        if q.running.is_some() || !q.pending.is_empty() {
+            title.push_str(&format!(
+                "· ETA {} ",
+                eta.map_or("—".into(), |d| format!("{}s", d.as_secs()))
+            ))
+        }
+        if a.width > 86 {
+            title.push_str(&format!(
+                "· {} ",
+                s.root.file_name().unwrap_or_default().to_string_lossy()
+            ))
+        }
         let rows = eps
             .iter()
             .enumerate()
@@ -93,11 +111,7 @@ impl Browser {
             })
             .collect::<Vec<_>>();
         f.render_widget(
-            Paragraph::new(rows).block(
-                Block::bordered().title(title).title_bottom(
-                    " Enter Preview · s Source · F5 Run · p Pause/resume · F6 Reader ",
-                ),
-            ),
+            Paragraph::new(rows).block(Block::bordered().title(title)),
             a,
         );
         true

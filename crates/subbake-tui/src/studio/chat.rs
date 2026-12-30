@@ -61,8 +61,15 @@ impl Chat {
         self.offset = 0;
     }
     pub fn draw(&self, f: &mut Frame, a: Rect) {
-        let mut text = format!("{}\n{}", self.history, self.activity);
-        let mut hint = " i Ask · Alt+Enter Newline · PgUp/Dn Scroll · F4 Close ";
+        let mut text = if self.history.is_empty()
+            && self.activity.is_empty()
+            && self.review.is_none()
+        {
+            "\n  How can I help?\n\n  Press i to write a message.\n  Alt+Enter adds a line.\n\n  @cue      Selected subtitle\n  @Issues   Quality report\n  /history  Recent sessions\n  /new      Start a session".to_owned()
+        } else {
+            format!("{}\n{}", self.history, self.activity)
+        };
+        let mut hint = " Plan mode ";
         if let Some(r) = &self.review {
             let p = &r.prompt;
             text.push_str(&format!(
@@ -92,11 +99,9 @@ impl Chat {
                 "\nQueue suggestion: {a:?} · Y Confirm · N Dismiss"
             ))
         }
-        let p = Paragraph::new(text).wrap(Wrap { trim: false }).block(
-            Block::bordered()
-                .title(" Agent · Plan mode ")
-                .title_bottom(hint),
-        );
+        let p = Paragraph::new(text)
+            .wrap(Wrap { trim: false })
+            .block(Block::bordered().title(" Agent ").title_bottom(hint));
         let scroll = p
             .line_count(a.width)
             .saturating_sub(a.height as usize)

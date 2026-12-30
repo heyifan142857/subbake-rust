@@ -99,3 +99,23 @@ fn tiny_and_wide_views_handle_composed_text() {
         s.chat.visible = false;
     }
 }
+
+#[test]
+fn navigation_tracks_visible_panel_and_keeps_help_and_quit_on_small_terminals() {
+    let mut s = Studio::default();
+    for width in 25..=130 {
+        let header = s.header(width);
+        assert!(header.len() <= usize::from(width));
+        assert!(
+            header.contains("q Quit") && header.contains("? Help"),
+            "{width} {header}"
+        );
+    }
+    s.key(KeyEvent::new(K::F(3), M::NONE));
+    assert!(s.hints(60).contains(": Command"));
+    s.key(KeyEvent::new(K::F(4), M::NONE));
+    assert!(s.chat.visible && !s.options.show);
+    assert!(s.hints(60).contains("Compose"));
+    s.key(KeyEvent::new(K::F(1), M::NONE));
+    assert!(s.help);
+}

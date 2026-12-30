@@ -169,6 +169,8 @@ impl Studio {
                     }
                 }
                 self.queue.visible = false;
+                self.options.show = false;
+                self.chat.visible = false;
                 self.reader.add(*d)
             }
             Outcome::Translated(r) => {
@@ -177,8 +179,9 @@ impl Studio {
                     r.outcome
                         .output_path
                         .as_deref()
-                        .unwrap_or(std::path::Path::new(""))
-                        .display()
+                        .and_then(|p| p.file_name())
+                        .unwrap_or_default()
+                        .to_string_lossy()
                 );
                 self.reader.tab().doc.translated(*r)
             }
@@ -282,28 +285,117 @@ impl Studio {
         }
         match k.code {
             K::Char('q') => self.stop(),
-            K::Char('j') if k.modifiers.contains(M::CONTROL) => {
-                self.chat.visible = !self.chat.visible
-            }
-            K::Char('o') if k.modifiers.contains(M::CONTROL) => self.ask("Open"),
-            K::Char('b') if k.modifiers.contains(M::CONTROL) && self.queue.series.is_some() => {
-                self.chat.visible = false;
-                self.queue.visible = !self.queue.visible
-            }
+            K::F(1) | K::Char('?') => self.help = true,
             K::F(3) => self.options.show = !self.options.show,
             K::Char(':') => self.ask("Command"),
-            K::Esc if self.options.show => self.options.show = false,
-            _ if self.options.show && k.code != K::Char('x') => {}
-            K::F(4) => self.chat.visible = !self.chat.visible,
             K::Char('x') if self.chat.working() => self.chat.cancel(),
-            _ if self.chat.visible => self.chat_key(k.code),
-            K::F(1) | K::Char('?') => self.help = true,
-            K::Char('o') => self.ask("Open"),
             K::Char('x') => self.cancel(),
-            K::F(6) if self.queue.series.is_some() => self.queue.visible = !self.queue.visible,
+            K::Esc if self.options.show => self.options.show = false,
+            K::F(4) => self.toggle_chat(),
+            K::Char('j') if k.modifiers.contains(M::CONTROL) => self.toggle_chat(),
+            K::F(6) => self.toggle_series(),
+            K::Char('b') if k.modifiers.contains(M::CONTROL) => self.toggle_series(),
+            K::Char('o') => self.ask("Open"),
+            _ if self.options.show => {}
+            _ if self.chat.visible => self.chat_key(k.code),
             _ if self.queue.visible => self.queue_key(k.code),
             _ => self.reader_key(k.code),
         }
+    }
+
+    fn toggle_chat(&mut self) {
+        self.chat.visible = self.options.show || !self.chat.visible;
+        self.options.show = false;
+    }
+    fn toggle_series(&mut self) {
+        if self.queue.series.is_none() {
+            self.ask("Open");
+            return;
+        }
+        self.queue.visible = self.options.show || self.chat.visible || !self.queue.visible;
+        self.options.show = false;
+        self.chat.visible = false;
+    }
+    fn header(&self, width: u16) -> String {
+        let mut title = if width >= 80 {
+            " SubBake   /   Studio ".to_string()
+        } else {
+            " SubBake ".into()
+        };
+        let entries = if width >= 80 {
+            [
+                "o Open",
+                "F3 Settings",
+                "F4 Agent",
+                "F6 Queue",
+                "? Help",
+                "q Quit",
+            ]
+        } else {
+            [
+                "? Help", "q Quit", "o Open", "F4 Agent", "F3 Setup", "F6 Queue",
+            ]
+        };
+        for e in entries {
+            if title.len() + e.len() + 2 > usize::from(width) {
+                break;
+            }
+            title.push_str("  ");
+            title.push_str(e)
+        }
+        title
+    }
+    fn hints(&self, width: u16) -> String {
+        let items: &[&str] = if self.help {
+            &["Any key to return"]
+        } else if self.options.show {
+            &[": Command", "Esc Close", "F4 Agent", "F6 Queue"]
+        } else if self.chat.visible {
+            if self.chat.working() {
+                &["x Cancel Agent", "F4 Hide"]
+            } else {
+                &[
+                    "i Compose",
+                    "PgUp/Dn Scroll",
+                    "Esc Close",
+                    "@cue Attach selected cue",
+                ]
+            }
+        } else if self.queue.visible {
+            &[
+                "Enter Preview",
+                "s Source",
+                "F5 Run",
+                "p Pause/resume",
+                "Space Mark",
+                "X Cancel all",
+            ]
+        } else if self.reader.current().is_some() {
+            &[
+                "↑↓ Move",
+                "/ Find",
+                "n Issue",
+                if self.queue.series.is_some() {
+                    "F6 Queue"
+                } else {
+                    "F5 Translate"
+                },
+                "F2 Edit",
+                "[ ] Tabs",
+                "x Cancel",
+            ]
+        } else {
+            &["o Open file or folder", ": Command", "? Help"]
+        };
+        let mut line = Line::default();
+        for item in items {
+            if line.width() + item.len() + 2 > usize::from(width) {
+                break;
+            }
+            line.push_span("  ");
+            line.push_span(*item);
+        }
+        line.to_string()
     }
     fn draw(&mut self, f: &mut Frame) {
         let height = if matches!(self.prompt, Some("Agent" | "Edit")) {
@@ -321,10 +413,7 @@ impl Studio {
         ])
         .areas(f.area());
         f.render_widget(
-            Paragraph::new(
-                "  SubBake   /   Studio       o Open   F3 Settings   F4 Agent   F6 Queue   ? Help   q Quit",
-            )
-            .style(self.accent()),
+            Paragraph::new(self.header(bar.width)).style(self.accent()),
             bar,
         );
         if self.options.show && !self.help {
@@ -338,7 +427,7 @@ impl Studio {
             )
         } else {
             if self.chat.visible {
-                if body.width >= 106 {
+                if body.width >= 96 {
                     let [l, r] =
                         Layout::horizontal([Constraint::Min(48), Constraint::Percentage(42)])
                             .areas(body);
@@ -381,17 +470,24 @@ impl Studio {
             if field.width > 1 && field.height > 0 {
                 let w = field.width - 1;
                 let text = self.input.visible_lines(w, field.height).join("\n");
-                f.render_widget(Paragraph::new(text), field);
+                if text.is_empty() {
+                    let tip = match p {
+                        "Agent" => "Ask SubBake…",
+                        "Open" => "File or folder path",
+                        "Command" => "Command · F3 lists options",
+                        _ => "Enter to submit · Esc to cancel",
+                    };
+                    f.render_widget(Paragraph::new(tip).dim(), field)
+                } else {
+                    f.render_widget(Paragraph::new(text), field);
+                }
                 f.set_cursor_position((
                     field.x + self.input.cursor_position(w).0.min(w),
                     field.y + self.input.cursor_position(w).1.min(field.height - 1),
                 ));
             }
         } else {
-            f.render_widget(
-                Paragraph::new(" ↑↓ Navigate   / Find   n Issue   F5 Translate   F2 Edit   x Cancel task   Ctrl+C Cancel / exit").dim(),
-                line,
-            )
+            f.render_widget(Paragraph::new(self.hints(line.width)).dim(), line)
         }
         if self.mono() {
             for cell in f.buffer_mut().content.iter_mut() {
