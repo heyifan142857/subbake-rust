@@ -1,5 +1,6 @@
 """SubBake local ASR protocol v1. stdout is reserved for JSON Lines."""
 import json
+import re
 import os
 import sys
 
@@ -8,7 +9,7 @@ sys.stdout = sys.stderr
 import numpy as np
 import soundfile as sf
 import torch
-from qwen_asr import Qwen3ASRModel
+from qwen_asr import Qwen3ASRModel, Qwen3ForcedAligner
 
 names = dict(zip("zh en yue ar de fr es pt id it ko ru th vi ja tr hi ms nl sv da fi pl cs fil fa el ro hu mk".split(),
                  "Chinese English Cantonese Arabic German French Spanish Portuguese Indonesian Italian Korean Russian Thai Vietnamese Japanese Turkish Hindi Malay Dutch Swedish Danish Finnish Polish Czech Filipino Persian Greek Romanian Hungarian Macedonian".split()))
@@ -109,6 +110,31 @@ def recognize(model, req, precise):
     return dict(language=lang, segments=segments)
 
 
+def align_existing(model, req):
+    lang = names[req["language"]]
+    with sf.SoundFile(req["audio"]) as source:
+        rate = source.samplerate
+        start, end = req["core_ms"]
+        source.seek(min(len(source), start * rate // 1000))
+        audio = source.read((end - start) * rate // 1000, dtype="float32")
+    texts = [re.sub(r"\{[^}]*\}|<[^>]*>|\\[Nnh]", " ", t) for t in req["texts"]]
+    words = [model.aligner_processor.encode_timestamp(t, lang)[0] for t in texts]
+    segments = []
+    if len(audio) and any(words):
+        result = model.align(audio=(audio, rate), text=" ".join(texts), language=lang)[0]
+        # Refuse to shift subsequent cue boundaries if tokenization changed.
+        if [item.text for item in result.items] != [w for group in words for w in group]:
+            return dict(language=req["language"], segments=[])
+        cursor = 0
+        for group, text in zip(words, texts):
+            items = result.items[cursor:cursor+len(group)]
+            cursor += len(group)
+            tokens = [dict(text=w.text, timing=span(w.start_time, w.end_time)) for w in items]
+            timing = span(items[0].start_time, items[-1].end_time) if items else span(0, 0)
+            segments.append(dict(text=text, timing=timing, tokens=tokens))
+    return dict(language=req["language"], segments=segments)
+
+
 def run():
     model = None
     for line in sys.stdin:
@@ -128,9 +154,13 @@ def run():
                 cpu_dtype = torch.bfloat16 if req["model"].endswith("Qwen3-ASR-1.7B") else torch.float32
                 kwargs = dict(dtype=cpu_dtype if device == "cpu" else torch.float16, device_map=device)
                 align = req.get("aligner")
-                model = Qwen3ASRModel.from_pretrained(req["model"], **kwargs, max_new_tokens=2048, max_inference_batch_size=2,
-                    forced_aligner=align, forced_aligner_kwargs=kwargs if align else None)
-            response = dict(result=recognize(model, req, bool(align)))
+                if req["op"] == "align":
+                    model = Qwen3ForcedAligner.from_pretrained(req["model"], **kwargs)
+                else:
+                    model = Qwen3ASRModel.from_pretrained(req["model"], **kwargs, max_new_tokens=2048, max_inference_batch_size=2,
+                        forced_aligner=align, forced_aligner_kwargs=kwargs if align else None)
+            response = dict(result=align_existing(model, req) if req["op"] == "align"
+                            else recognize(model, req, bool(align)))
         except Exception as exc:
             response = dict(error=str(exc) if str(exc) in ("CUDA unavailable", "alignment") else type(exc).__name__)
         print(json.dumps(dict(version=1, **response)), file=reply, flush=True)

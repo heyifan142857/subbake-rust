@@ -7,7 +7,7 @@ use std::{
 };
 const WORKER: &str = include_str!("worker.py");
 static SESSION: Mutex<Option<Worker>> = Mutex::new(None);
-struct Worker {
+pub(super) struct Worker {
     child: Child,
     rx: mpsc::Receiver<String>,
     key: String,
@@ -19,7 +19,7 @@ impl Drop for Worker {
     }
 }
 impl Worker {
-    fn start(binary: &Path, key: String) -> AdapterResult<Self> {
+    pub(super) fn start(binary: &Path, key: String) -> AdapterResult<Self> {
         let mut child = Command::new(binary)
             .args(["-I", "-u", "-c", WORKER])
             .env("HF_HUB_OFFLINE", "1")
@@ -41,7 +41,7 @@ impl Worker {
         });
         Ok(Self { child, rx, key })
     }
-    fn call(
+    pub(super) fn call(
         &mut self,
         req: serde_json::Value,
         c: &CancellationGuard,
