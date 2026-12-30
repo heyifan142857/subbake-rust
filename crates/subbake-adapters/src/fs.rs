@@ -93,7 +93,7 @@ pub(crate) fn write_file_atomically_with_permissions(
     write_file_with_policy(output_path, bytes, new_file_permissions, true)
 }
 
-pub(crate) fn write_file_with_policy(
+pub fn write_file_with_policy(
     output_path: &Path,
     bytes: &[u8],
     new_file_permissions: Option<fs::Permissions>,

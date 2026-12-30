@@ -1,5 +1,5 @@
-//! Synchronous, presentation-independent use cases shared by the CLI and desktop.
-//! Frontends decide where to schedule work and how to present the result.
+//! Presentation-independent use cases shared by CLI, TUI and desktop.
+pub mod alignment;
 pub mod configuration;
 pub mod inspection;
 pub mod management;
