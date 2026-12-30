@@ -19,6 +19,8 @@ pub struct MediaInput {
     pub episode: Option<(String, PathBuf)>,
 }
 pub enum Command {
+    Align(subbake_app::alignment::Request),
+    Publish(Box<subbake_app::alignment::Review>),
     Revise(
         Box<subbake_app::proofreading::Revision>,
         crate::state::EditKind,
@@ -44,6 +46,8 @@ pub enum Command {
 }
 
 pub enum Outcome {
+    Aligned(Box<subbake_app::alignment::Review>),
+    Published(PathBuf),
     Revised(
         crate::state::EditKind,
         crate::state::Change,
@@ -66,6 +70,8 @@ pub enum Outcome {
 impl Command {
     fn label(&self) -> &'static str {
         match self {
+            Self::Align(_) => "Aligning subtitles",
+            Self::Publish(_) => "Saving alignment",
             Self::Revise(..) => "Saving translation",
             Self::Suggest(_) => "Retranslating subtitle",
             Self::Directory(..) => "Checking model directory",
@@ -91,6 +97,13 @@ impl Command {
     pub fn execute(self, cx: &TaskContext) -> AppResult<Outcome> {
         cx.cancellation.check()?;
         match self {
+            Self::Align(r) => Ok(Outcome::Aligned(Box::new(subbake_app::alignment::analyze(
+                r, cx,
+            )?))),
+            Self::Publish(r) => {
+                subbake_app::alignment::apply(&r, None, cx)?;
+                Ok(Outcome::Published(r.preview.output.clone()))
+            }
             Self::Revise(edit, kind, change) => Ok(Outcome::Revised(
                 kind,
                 change,

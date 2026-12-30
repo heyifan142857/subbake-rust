@@ -144,6 +144,8 @@ impl Studio {
     }
     fn done(&mut self, out: Outcome) {
         match out {
+            Outcome::Aligned(_) => self.status = "Alignment ready".into(),
+            Outcome::Published(p) => self.status = format!("Saved {}", p.display()),
             Outcome::Config(c) => {
                 self.config = Some(*c);
                 self.restore_options()

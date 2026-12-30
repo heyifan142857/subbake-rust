@@ -275,6 +275,8 @@ impl Terminal {
 }
 impl Workspace {
     pub(in crate::views) fn toggle_terminal(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.timing.visible = false;
+        self.timing.stop();
         self.app_menu = None;
         if self.terminal.visible {
             self.terminal.visible = false;

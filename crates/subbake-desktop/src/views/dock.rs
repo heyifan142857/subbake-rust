@@ -74,6 +74,11 @@ impl Workspace {
         }
         bar.child(div().h(px(15.)).w(px(1.)).bg(t.line))
             .child(
+                button(t, "timeline", "Align · F7", true)
+                    .when(self.timing.visible, |el| el.bg(t.tint))
+                    .on_click(cx.listener(|v, _, w, cx| v.toggle_timing(w, cx))),
+            )
+            .child(
                 toggle(
                     t,
                     "terminal",

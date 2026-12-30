@@ -1,4 +1,5 @@
 mod agent;
+mod alignment;
 mod appearance;
 mod chrome;
 mod dock;
@@ -32,6 +33,8 @@ use std::path::PathBuf;
 
 const BAR_HEIGHT: f32 = 34.;
 pub struct Workspace {
+    timing: subbake_runtime::alignment::Panel,
+    drag_time: Option<(f32, f32, usize)>,
     terminal: dock::Terminal,
     app_menu: Option<launcher::MenuState>,
     media: Option<media::Prompt>,
@@ -87,6 +90,8 @@ impl Workspace {
             let focus = cx.focus_handle();
             focus.focus(window, cx);
             let mut view = Self {
+                timing: Default::default(),
+                drag_time: None,
                 terminal: dock::Terminal::new(cx),
                 app_menu: None,
                 media: None,
@@ -309,6 +314,11 @@ impl Workspace {
         }
         let session = &mut self.session;
         match outcome {
+            Outcome::Aligned(r) => {
+                self.timing.open(r, self.selected.unwrap_or(0));
+                self.terminal.visible = false
+            }
+            Outcome::Published(path) => session.message = Some(format!("Saved {}", path.display())),
             Outcome::Revised(kind, change, quality) => {
                 self.finish_change(kind, change, quality, cx)
             }
@@ -696,6 +706,21 @@ impl Render for Workspace {
                 d.child(div().w(px(1.)).h(px(18.)).bg(t.line))
                     .child(self.controls(window, cx))
             });
+        if self.timing.review.as_ref().is_some_and(|r| {
+            Some(&r.preview.source)
+                != self
+                    .session
+                    .document
+                    .as_ref()
+                    .map(|d| &d.input.document.path)
+        }) {
+            self.timing = Default::default();
+            self.drag_time = None;
+        }
+        if let Some(i) = self.selected {
+            self.timing.index = i;
+            self.timing.step(0);
+        }
         let shown = self.terminal.visible && !editing;
         let slide = self
             .terminal
@@ -771,6 +796,9 @@ impl Render for Workspace {
                                     self.editor_area(center, cx)
                                 },
                             ))
+                            .when(self.timing.visible && !editing, |el| {
+                                el.child(self.timeline(center, cx))
+                            })
                             .children(term),
                     )
             });
@@ -829,7 +857,20 @@ impl Render for Workspace {
             }))
             .on_mouse_up(
                 gpui::MouseButton::Left,
-                cx.listener(|v, _, w, cx| {
+                cx.listener(|v, e: &gpui::MouseUpEvent, w, cx| {
+                    if let Some((x, ratio, edge)) = v.drag_time.take()
+                        && let Some(r) = &mut v.timing.review
+                    {
+                        let ms = ((f32::from(e.position.x) - x) * ratio).round() as i64;
+                        if ms != 0 {
+                            r.adjust(
+                                v.timing.index,
+                                if edge == 2 { 0 } else { ms },
+                                if edge == 1 { 0 } else { ms },
+                            );
+                            cx.notify()
+                        }
+                    }
                     v.terminal.stop_split_drag();
                     if v.terminal.resizing && v.terminal.height == 0. {
                         v.terminal.height = 245.;
@@ -865,6 +906,10 @@ impl Render for Workspace {
                 }
                 if view.proof.is_some() {
                     view.proof_key(key, window, cx);
+                    return;
+                }
+                if key.key == "f7" && view.editor.is_none() && view.palette.is_none() {
+                    view.toggle_timing(window, cx);
                     return;
                 }
                 if key.key == "f2"
