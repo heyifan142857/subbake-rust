@@ -5952,6 +5952,7 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "portable-pty",
+ "raw-window-handle",
  "regex",
  "serde",
  "serde_json",
@@ -5961,6 +5962,9 @@ dependencies = [
  "tempfile",
  "unicode-segmentation",
  "vt100",
+ "wayland-client",
+ "wayland-protocols",
+ "x11rb",
 ]
 
 [[package]]

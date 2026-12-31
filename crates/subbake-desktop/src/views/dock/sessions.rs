@@ -1,5 +1,7 @@
 use super::*;
-use crate::terminal::Process;
+use crate::components::input::Input;
+use crate::preferences::Preferences;
+use crate::terminal::{self, Process, ShellLaunch};
 use gpui::MouseButton;
 use std::time::Duration;
 
@@ -41,8 +43,10 @@ pub(in crate::views) struct Terminal {
     split_drag: Option<SplitDrag>,
     generation: usize,
     pub(super) shells: Vec<PathBuf>,
-    font: String,
-    cell_width: f32,
+    pub shell_input: gpui::Entity<Input>,
+    pub args_input: gpui::Entity<Input>,
+    pub cwd_input: gpui::Entity<Input>,
+    pub env_input: gpui::Entity<Input>,
     pub slide: appearance::Reveal,
 }
 impl Terminal {
@@ -239,27 +243,19 @@ impl Terminal {
     }
 
     pub fn new(cx: &mut App) -> Self {
-        let names = cx.text_system().all_font_names();
-        let font = [
-            "JetBrains Mono",
-            "Noto Sans Mono",
-            "DejaVu Sans Mono",
-            "Liberation Mono",
-            "Ubuntu Mono",
-        ]
-        .into_iter()
-        .find(|name| names.iter().any(|n| n == name))
-        .unwrap_or("monospace")
-        .to_owned();
-        let id = cx.text_system().resolve_font(&gpui::font(font.clone()));
-        let cell_width = cx
-            .text_system()
-            .advance(id, px(13.), 'M')
-            .map_or(8., |size| f32::from(size.width))
-            .max(4.);
+        let prefs = Preferences::load();
+        let shell_text = prefs
+            .shell
+            .as_ref()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default();
+        let env_input = Input::composer(cx);
+        env_input.update(cx, |i, _| i.set_text(prefs.terminal_env.clone()));
         Self {
-            font,
-            cell_width,
+            shell_input: Input::new(shell_text, cx),
+            args_input: Input::new(prefs.terminal_shell_args.clone(), cx),
+            cwd_input: Input::new(prefs.terminal_working_directory_path.clone(), cx),
+            env_input,
             visible: false,
             resizing: false,
             height: 245.,
@@ -324,28 +320,85 @@ impl Workspace {
         cx.notify();
     }
     fn start_terminal(&mut self, mode: Launch, cx: &mut Context<Self>) -> anyhow::Result<()> {
-        let root = self
-            .series
-            .as_ref()
-            .map(|s| s.root.clone())
-            .or_else(|| {
-                self.session
-                    .document
-                    .as_ref()?
-                    .input
-                    .document
-                    .path
-                    .parent()
-                    .filter(|p| !p.as_os_str().is_empty())
-                    .map(PathBuf::from)
-            })
+        let project_dir = self.series.as_ref().map(|s| s.root.clone());
+        let file_dir = self.session.document.as_ref().and_then(|doc| {
+            doc.input
+                .document
+                .path
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .map(PathBuf::from)
+        });
+        let root = project_dir
+            .clone()
+            .or_else(|| file_dir.clone())
             .unwrap_or(std::env::current_dir()?);
-        let shell = self
+        let home = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_dir());
+        let cwd = match self.prefs.terminal_working_directory.as_str() {
+            "project" => project_dir.unwrap_or(root),
+            "current_file" => file_dir.unwrap_or(root),
+            "home" => home.unwrap_or_else(|| root.clone()),
+            "custom" => {
+                let custom = terminal::expand_home(&self.prefs.terminal_working_directory_path);
+                if custom.is_dir() {
+                    custom
+                } else {
+                    self.session.message = Some(
+                        "Custom working directory was not found; using fallback directory".into(),
+                    );
+                    home.unwrap_or(root)
+                }
+            }
+            _ => root,
+        };
+        let requested_shell = self
             .prefs
             .shell
             .clone()
             .unwrap_or_else(terminal::default_shell);
-        let (process, rx) = Process::start(shell, root)?;
+        let program = terminal::resolve_executable(&requested_shell).ok_or_else(|| {
+            anyhow::anyhow!(
+                "Shell executable not found or not executable: {}",
+                requested_shell.display()
+            )
+        })?;
+        let args = terminal::split_shell_words(&self.prefs.terminal_shell_args)
+            .map_err(|e| anyhow::anyhow!("Shell arguments: {e}"))?;
+        let mut env = Vec::new();
+        if self.prefs.terminal_detect_venv {
+            for name in [".venv", "venv", "env", ".env"] {
+                let candidate = cwd.join(name);
+                if candidate.is_dir()
+                    && (candidate.join("pyvenv.cfg").is_file()
+                        || candidate.join("bin/activate").is_file())
+                {
+                    let venv = candidate.canonicalize().unwrap_or(candidate);
+                    env.push(("VIRTUAL_ENV".into(), venv.to_string_lossy().into_owned()));
+                    let mut paths = vec![venv.join("bin")];
+                    if let Some(existing) = std::env::var_os("PATH") {
+                        paths.extend(std::env::split_paths(&existing));
+                    }
+                    if let Ok(joined) = std::env::join_paths(paths) {
+                        env.push(("PATH".into(), joined.to_string_lossy().into_owned()));
+                    }
+                    break;
+                }
+            }
+        }
+        env.extend(
+            terminal::parse_env_lines(&self.prefs.terminal_env)
+                .map_err(|e| anyhow::anyhow!("Terminal environment: {e}"))?,
+        );
+        let scrollback = self.prefs.terminal_scrollback_lines.clamp(0, 100_000) as usize;
+        let (process, rx) = Process::start_configured(ShellLaunch {
+            program,
+            args,
+            cwd,
+            env,
+            scrollback,
+        })?;
         let term = &mut self.terminal;
         term.split_drag = None;
         term.generation += 1;
@@ -504,6 +557,11 @@ impl Workspace {
     ) -> Div {
         let t = self.theme;
         let focused = self.terminal.focus.is_focused(w);
+        let metrics = terminal::TermMetrics::new(&self.prefs, cx);
+        let line_px = metrics.line_px;
+        let scroll_multiplier =
+            self.prefs.terminal_scroll_multiplier_percent.clamp(20, 500) as f32 / 100.0;
+        let alternate_scroll = self.prefs.terminal_alternate_scroll;
         let term = &mut self.terminal;
         if term.tabs.is_empty() {
             return div();
@@ -576,8 +634,8 @@ impl Workspace {
             let body = Self::shell_screen(
                 &mut pane.process,
                 (pw, ph),
-                term.cell_width,
-                &term.font,
+                &metrics,
+                &self.prefs,
                 t,
                 has_focus,
             );
@@ -602,13 +660,36 @@ impl Workspace {
                     )
                     .on_scroll(cx.listener(move |v, e: &gpui::ScrollEvent, _, cx| {
                         let term = &mut v.terminal;
-                        let screen = term.tabs[term.active].panes[i].process.parser.screen_mut();
-                        let delta = f32::from(e.delta.pixel_delta(px(42.)).y);
-                        screen.set_scrollback(
-                            screen
-                                .scrollback()
-                                .saturating_add_signed((delta / 12.).round() as isize),
-                        );
+                        let pane = &mut term.tabs[term.active].panes[i];
+                        let delta =
+                            f32::from(e.delta.pixel_delta(px(line_px)).y) * scroll_multiplier;
+                        let steps = (delta / line_px).round() as isize;
+                        if steps == 0 {
+                            return;
+                        }
+                        let screen = pane.process.parser.screen();
+                        if alternate_scroll
+                            && screen.alternate_screen()
+                            && screen.mouse_protocol_mode() == vt100::MouseProtocolMode::None
+                        {
+                            let seq: &[u8] = match (steps > 0, screen.application_cursor()) {
+                                (true, false) => b"\x1b[A",
+                                (true, true) => b"\x1bOA",
+                                (false, false) => b"\x1b[B",
+                                (false, true) => b"\x1bOB",
+                            };
+                            let count = steps.unsigned_abs().min(100);
+                            let mut bytes = Vec::with_capacity(seq.len() * count);
+                            for _ in 0..count {
+                                bytes.extend_from_slice(seq);
+                            }
+                            if !pane.process.write(bytes) {
+                                v.session.error = Some("Terminal input queue unavailable".into());
+                            }
+                        } else {
+                            let screen = pane.process.parser.screen_mut();
+                            screen.set_scrollback(screen.scrollback().saturating_add_signed(steps));
+                        }
                         cx.notify();
                     })),
             );

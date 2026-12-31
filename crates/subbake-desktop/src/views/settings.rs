@@ -20,6 +20,7 @@ const TABS: [(Page, &str); 4] = [
     (Page::Agent, "Agent"),
     (Page::Profiles, "Profiles"),
 ];
+pub(in crate::views) mod layout;
 mod providers;
 const NEW: &str = "+ Add new";
 const DEFAULTS: &str = "Global defaults";
@@ -33,6 +34,7 @@ enum Control {
 
 pub(super) struct Editor {
     pub(super) appearance: bool,
+    pub(super) appearance_page: u8,
     pub(super) about: bool,
     terminal: bool,
     page: Page,
@@ -53,6 +55,7 @@ impl Editor {
         let mut view = Self {
             terminal: false,
             appearance: false,
+            appearance_page: 0,
             about: false,
             page: Page::Backends,
             selected: String::new(),
@@ -290,62 +293,140 @@ impl Workspace {
     }
 
     pub(super) fn settings_panel(&self, editor: &Editor, cx: &Context<Self>) -> Div {
+        use crate::views::settings::layout as sl;
         let t = self.theme;
         let idle = self.idle();
-        let panel = div().flex().flex_1().min_h_0().bg(t.bg);
-        let entry = |id: &'static str, label: &'static str, symbol: &'static str, enabled: bool| {
-            tool(t, id)
-                .h(px(33.))
-                .gap_2()
-                .text_color(t.muted)
-                .when(!enabled, |d| d.opacity(0.5))
-                .child(icon(symbol, t.muted).size(px(16.)))
-                .child(label)
-        };
+        let max_w = self.prefs.page_max_width();
+        let panel = div().flex().flex_1().min_w_0().min_h_0();
         let section = |label: &'static str| {
             div()
-                .mt_4()
+                .mt_3()
                 .mb_1()
                 .px_2()
                 .text_xs()
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(t.muted)
                 .child(label)
         };
-        let nav = column()
-            .id("settings-nav")
+        let entry = |id: &'static str,
+                     label: &'static str,
+                     symbol: &'static str,
+                     active: bool,
+                     enabled: bool|
+         -> gpui::Stateful<Div> {
+            row()
+                .id(id)
+                .h(px(32.))
+                .flex_none()
+                .px_2()
+                .gap_2()
+                .rounded(px(t.radius))
+                .text_sm()
+                .text_color(if active { t.accent } else { t.text })
+                .when(active, |b| b.bg(t.tint))
+                .when(!enabled, |b| b.opacity(0.45))
+                .when(enabled, |b| {
+                    b.cursor_pointer()
+                        .hover(move |s| s.bg(if active { t.tint } else { t.raised }))
+                })
+                .child(icon(symbol, if active { t.accent } else { t.muted }).size(px(15.)))
+                .child(div().flex_1().min_w_0().truncate().child(label))
+        };
+        let nav_list = column()
+            .id("settings-nav-scroll")
+            .flex_1()
+            .min_h_0()
             .overflow_y_scroll()
-            .w(px(208.))
-            .flex_none()
-            .bg(t.panel)
             .px_3()
-            .py_4()
-            .gap_1()
-            .border_r_1()
-            .border_color(t.line)
+            .pb_4()
+            .child(section("Interface"))
             .child(
-                div()
-                    .p_2()
-                    .text_lg()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("Settings"),
+                entry(
+                    "appearance",
+                    "Appearance",
+                    "opts",
+                    editor.appearance && editor.appearance_page == 0,
+                    true,
+                )
+                .on_click(cx.listener(|v, _, _, cx| {
+                    if let Some(e) = &mut v.editor {
+                        e.terminal = false;
+                        e.appearance = true;
+                        e.appearance_page = 0;
+                        e.about = false;
+                        v.local.page = false;
+                        v.menu = None;
+                        cx.notify();
+                    }
+                })),
             )
             .child(
-                entry("appearance", "Appearance", "opts", true)
-                    .justify_start()
-                    .when(editor.appearance, |b| b.bg(t.tint).text_color(t.accent))
-                    .on_click(cx.listener(|v, _, _, cx| {
-                        if let Some(e) = &mut v.editor {
-                            e.terminal = false;
-                            e.appearance = true;
-                            e.about = false;
-                            v.local.page = false;
-                            v.menu = None;
-                            cx.notify();
-                        }
-                    })),
+                entry(
+                    "typography",
+                    "Typography",
+                    "cc",
+                    editor.appearance && editor.appearance_page == 1,
+                    true,
+                )
+                .on_click(cx.listener(|v, _, _, cx| {
+                    if let Some(e) = &mut v.editor {
+                        e.terminal = false;
+                        e.appearance = true;
+                        e.appearance_page = 1;
+                        e.about = false;
+                        v.local.page = false;
+                        v.menu = None;
+                        cx.notify();
+                    }
+                })),
             )
-            .child(section("AI"))
+            .child(
+                entry(
+                    "interaction",
+                    "Interaction",
+                    "gear",
+                    editor.appearance && editor.appearance_page == 2,
+                    true,
+                )
+                .on_click(cx.listener(|v, _, _, cx| {
+                    if let Some(e) = &mut v.editor {
+                        e.terminal = false;
+                        e.appearance = true;
+                        e.appearance_page = 2;
+                        e.about = false;
+                        v.local.page = false;
+                        v.menu = None;
+                        cx.notify();
+                    }
+                })),
+            )
+            .child(
+                entry(
+                    "custom-css",
+                    "Custom CSS",
+                    "file",
+                    editor.appearance && editor.appearance_page == 3,
+                    true,
+                )
+                .on_click(cx.listener(|v, _, _, cx| {
+                    if let Some(e) = &mut v.editor {
+                        e.terminal = false;
+                        e.appearance = true;
+                        e.appearance_page = 3;
+                        e.about = false;
+                        v.local.page = false;
+                        v.menu = None;
+                        cx.notify();
+                    }
+                })),
+            )
+            .child(section("Models"))
             .children(TABS.map(|(page, label)| {
+                let active = !editor.terminal
+                    && !editor.appearance
+                    && !editor.about
+                    && !self.local.page
+                    && page == editor.page;
                 entry(
                     label,
                     label,
@@ -355,16 +436,8 @@ impl Workspace {
                         Page::Agent => "star",
                         Page::Preferences => "cc",
                     },
+                    active,
                     idle,
-                )
-                .justify_start()
-                .when(
-                    !editor.terminal
-                        && !editor.appearance
-                        && !editor.about
-                        && !self.local.page
-                        && page == editor.page,
-                    |b| b.bg(t.tint).text_color(t.accent),
                 )
                 .on_click(cx.listener(move |v, _, _, cx| {
                     if v.idle()
@@ -384,62 +457,104 @@ impl Workspace {
                 }))
             }))
             .child(
-                entry("local-models", "Local Models", "folder", idle)
-                    .justify_start()
-                    .when(self.local.page, |b| b.bg(t.tint).text_color(t.accent))
-                    .on_click(cx.listener(|v, _, _, cx| {
-                        if v.idle() {
-                            if let Some(e) = &mut v.editor {
-                                e.terminal = false;
-                                e.appearance = false;
-                                e.about = false;
-                            }
-                            v.local.page = true;
-                            v.run(
-                                Command::Models(
-                                    subbake_app::models::ModelAction::List,
-                                    String::new(),
-                                ),
-                                cx,
-                            );
-                        }
-                    })),
-            )
-            .child(section("APPLICATION"))
-            .child(
-                entry("shell-settings", "Terminal", "terminal", true)
-                    .when(editor.terminal, |b| b.bg(t.tint).text_color(t.accent))
-                    .on_click(cx.listener(|v, _, _, cx| {
+                entry(
+                    "local-models",
+                    "Local Models",
+                    "folder",
+                    self.local.page,
+                    idle,
+                )
+                .on_click(cx.listener(|v, _, _, cx| {
+                    if v.idle() {
                         if let Some(e) = &mut v.editor {
-                            e.terminal = true;
-                            e.about = false;
+                            e.terminal = false;
                             e.appearance = false;
-                            v.local.page = false;
-                            v.menu = None;
-                            cx.notify()
+                            e.about = false;
                         }
-                    })),
+                        v.local.page = true;
+                        v.run(
+                            Command::Models(subbake_app::models::ModelAction::List, String::new()),
+                            cx,
+                        );
+                    }
+                })),
+            )
+            .child(section("Application"))
+            .child(
+                entry(
+                    "shell-settings",
+                    "Terminal",
+                    "terminal",
+                    editor.terminal,
+                    true,
+                )
+                .on_click(cx.listener(|v, _, _, cx| {
+                    if let Some(e) = &mut v.editor {
+                        e.terminal = true;
+                        e.about = false;
+                        e.appearance = false;
+                        v.local.page = false;
+                        cx.notify();
+                    }
+                })),
             )
             .child(
-                entry("about", "About", "info", true)
-                    .justify_start()
-                    .when(editor.about, |b| b.bg(t.tint).text_color(t.accent))
-                    .on_click(cx.listener(|v, _, _, cx| {
+                entry("about", "About", "info", editor.about, true).on_click(cx.listener(
+                    |v, _, _, cx| {
                         if let Some(e) = &mut v.editor {
                             e.terminal = false;
                             e.appearance = false;
                             e.about = true;
                             v.local.page = false;
-                            v.menu = None;
-                            cx.notify()
+                            cx.notify();
                         }
-                    })),
+                    },
+                )),
             );
+        let nav = column()
+            .id("settings-nav")
+            .w(px(216.))
+            .flex_none()
+            .min_h_0()
+            .bg(t.panel)
+            .border_r_1()
+            .border_color(t.line)
+            .child(
+                div()
+                    .flex()
+                    .h(px(52.))
+                    .flex_none()
+                    .px_4()
+                    .items_center()
+                    .border_b_1()
+                    .border_color(t.line)
+                    .child(
+                        div()
+                            .text_lg()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Settings"),
+                    ),
+            )
+            .child(nav_list);
         if editor.terminal {
-            return panel.child(nav).child(self.shell_settings(cx));
+            return panel.child(nav).child(sl::page_frame(
+                t,
+                "Terminal",
+                "Terminal text and colors apply immediately; shell and environment settings apply to new tabs.",
+                "shell-scroll",
+                self.shell_settings(cx),
+                max_w,
+                None,
+                None,
+            ));
         }
         if editor.appearance {
-            return panel.child(nav).child(self.appearance_panel(cx));
+            return panel.child(nav).child(match editor.appearance_page {
+                1 => self.typography_panel(cx),
+                2 => self.interaction_panel(cx),
+                3 => self.css_panel(cx),
+                _ => self.appearance_panel(cx),
+            });
         }
         if editor.about {
             static LOGO: std::sync::LazyLock<std::sync::Arc<gpui::Image>> =
@@ -449,81 +564,125 @@ impl Workspace {
                         include_bytes!("../../assets/subbake.svg").to_vec(),
                     ))
                 });
-            return panel.child(nav).child(
-                column()
-                    .flex_1()
-                    .justify_center()
-                    .items_center()
-                    .gap_3()
-                    .child(gpui::img(LOGO.clone()).size(px(116.)))
-                    .child(
-                        div()
-                            .text_2xl()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("SubBake Studio"),
-                    )
-                    .child(div().text_color(t.muted).child(concat!(
-                        "Version ",
-                        env!("CARGO_PKG_VERSION"),
-                        "  ·  Linux"
-                    )))
-                    .child(
-                        div()
-                            .mt_4()
-                            .child("Subtitle translation and local speech recognition"),
-                    )
-                    .child(div().text_color(t.muted).child("GPL-3.0-only"))
-                    .child(
-                        button(t, "repo", "Project on GitHub ↗", true)
-                            .on_click(|_, _, cx| cx.open_url(env!("CARGO_PKG_REPOSITORY"))),
-                    ),
-            );
+            let about_body = column()
+                .flex()
+                .flex_col()
+                .w_full()
+                .pt_8()
+                .items_center()
+                .gap_3()
+                .child(gpui::img(LOGO.clone()).size(px(96.)))
+                .child(
+                    div()
+                        .text_2xl()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("SubBake Studio"),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(t.muted)
+                        .child(concat!("Version ", env!("CARGO_PKG_VERSION"))),
+                )
+                .child(
+                    div()
+                        .mt_2()
+                        .text_color(t.muted)
+                        .child("Subtitle translation and local speech recognition"),
+                )
+                .child(div().text_xs().text_color(t.muted).child("GPL-3.0-only"))
+                .child(
+                    button(t, "repo", "Project on GitHub", true)
+                        .h(px(32.))
+                        .text_sm()
+                        .on_click(|_, _, cx| cx.open_url(env!("CARGO_PKG_REPOSITORY"))),
+                );
+            return panel.child(nav).child(sl::page_frame(
+                t,
+                "About",
+                "Native subtitle translation workbench.",
+                "about-scroll",
+                about_body,
+                max_w,
+                None,
+                None,
+            ));
         }
         if self.local.page {
-            return panel.child(nav).child(self.local_models(cx));
+            return panel.child(nav).child(
+                column()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .bg(t.bg)
+                    .child(self.local_models(cx)),
+            );
         }
         if self.session.config.is_none() {
-            return panel.child(nav).p_6().child(
-                button(t, "reload", "Reload settings", idle).on_click(cx.listener(
-                    |v, _, _, cx| {
-                        v.editor = None;
-                        v.run(Command::Load, cx);
-                    },
-                )),
-            );
-        };
+            let body = column()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child("Settings could not be loaded.")
+                .child(
+                    button(t, "reload", "Reload settings", idle).on_click(cx.listener(
+                        |v, _, _, cx| {
+                            v.editor = None;
+                            v.run(Command::Load, cx);
+                        },
+                    )),
+                );
+            return panel.child(nav).child(sl::page_frame(
+                t,
+                "Settings",
+                "Workspace configuration.",
+                "settings-error-scroll",
+                body,
+                max_w,
+                None,
+                None,
+            ));
+        }
         if let Some(provider) = &editor.provider {
-            return panel
-                .child(nav)
-                .child(self.provider_panel(editor, provider, cx));
+            return panel.child(nav).child(
+                column()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .bg(t.bg)
+                    .child(self.provider_panel(editor, provider, cx)),
+            );
         }
         let hint = match editor.page {
-            Page::Backends => "",
+            Page::Backends => "Configure model providers.",
             Page::Profiles => "Save a combination of models for a workspace or the CLI.",
             Page::Preferences => {
                 "Choose a saved model for each role. Profiles can override global defaults."
             }
             Page::Agent => {
-                "Choose the assistant’s model. Inherit uses the translation model. Thinking controls DeepSeek Chat and Messages."
+                "Choose the assistant model. Inherit uses the translation model. Thinking controls DeepSeek Chat and Messages."
             }
         };
-        let mut form = column()
-            .id("form")
-            .overflow_y_scroll()
-            .flex_1()
-            .min_h_0()
-            .gap_4()
-            .p_6()
-            .child(
-                div().text_lg().font_weight(FontWeight::SEMIBOLD).child(
-                    TABS.iter()
-                        .find(|(p, _)| *p == editor.page)
-                        .map_or("", |(_, l)| *l),
-                ),
-            )
-            .child(div().text_color(t.muted).child(hint))
-            .when(editor.page != Page::Agent, |d| {
-                d.child(self.choice(
+        let title = TABS
+            .iter()
+            .find(|(p, _)| *p == editor.page)
+            .map_or("Settings", |(_, l)| *l);
+        let mut rows = Vec::new();
+        if editor.page != Page::Agent {
+            let entry_title = if editor.page == Page::Backends {
+                "Provider"
+            } else {
+                "Profile"
+            };
+            rows.push(sl::row_shell(
+                t,
+                entry_title,
+                Some("Choose which configuration to edit."),
+                div().w(px(280.)).child(self.choice(
                     cx,
                     "entry",
                     &editor.selected,
@@ -535,50 +694,77 @@ impl Workspace {
                             editor.refresh(&v.session, cx);
                         }
                     },
-                ))
-            });
+                )),
+            ));
+            rows.push(div().h(px(1.)).bg(t.line.opacity(0.6)).my_3());
+        }
         for (label, field) in &editor.fields {
             let label = *label;
-            let control = match field {
-                Control::Input(input) => div().child(input.clone()),
-                Control::Fixed(text) => div().py_2().child(text.clone()),
-                Control::Select(current, values) => {
-                    self.choice(cx, label, current, values.clone(), move |v, value, _| {
+            let control: Div = match field {
+                Control::Input(input) => div().w(px(280.)).child(input.clone()),
+                Control::Fixed(text) => div()
+                    .w(px(280.))
+                    .min_w_0()
+                    .text_sm()
+                    .text_color(t.text)
+                    .child(text.clone()),
+                Control::Select(current, values) => div().w(px(280.)).child(self.choice(
+                    cx,
+                    label,
+                    current,
+                    values.clone(),
+                    move |v, value, _| {
                         if let Some(editor) = &mut v.editor
                             && let Some((_, Control::Select(selected, _))) =
                                 editor.fields.iter_mut().find(|(key, _)| *key == label)
                         {
                             *selected = value;
                         }
-                    })
-                }
+                    },
+                )),
             };
-            form = form.child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .gap_3()
-                    .child(div().w(px(138.)).pt_2().text_color(t.muted).child(label))
-                    .child(div().flex_1().min_w_0().child(control)),
-            );
+            rows.push(sl::row_shell(t, label, None, control));
         }
-        panel.child(nav).child(
-            column()
-                .flex_1()
-                .min_w_0()
-                .max_w(px(810.))
-                .child(form)
-                .child(
-                    row()
-                        .p_4()
-                        .justify_end()
-                        .border_t_1()
-                        .border_color(t.line)
-                        .child(
-                            primary(t, "submit", "Save settings", idle)
-                                .on_click(cx.listener(|v, _, _, cx| v.submit_settings(cx))),
-                        ),
-                ),
-        )
+        let status_text = if let Some(error) = self.session.error.as_ref() {
+            (t.danger, error.clone())
+        } else if let Some(message) = self.session.message.as_ref() {
+            (t.accent, message.clone())
+        } else if !idle {
+            (t.muted, "Working...".to_owned())
+        } else {
+            (
+                t.muted,
+                "Changes are written to config.toml when saved.".to_owned(),
+            )
+        };
+        let footer = row()
+            .w_full()
+            .items_center()
+            .justify_between()
+            .gap_4()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_sm()
+                    .text_color(status_text.0)
+                    .child(status_text.1),
+            )
+            .child(
+                primary(t, "submit", "Save settings", idle)
+                    .h(px(32.))
+                    .on_click(cx.listener(|v, _, _, cx| v.submit_settings(cx))),
+            );
+        panel.child(nav).child(sl::page_frame(
+            t,
+            title,
+            hint,
+            "form",
+            sl::rows_container(rows),
+            max_w,
+            None,
+            Some(footer),
+        ))
     }
 }

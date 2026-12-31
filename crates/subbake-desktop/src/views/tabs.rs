@@ -238,6 +238,7 @@ impl Workspace {
                 } else {
                     filename.into_owned()
                 };
+                let is_active = Some(i) == self.tabs.active;
                 strip = strip.child(
                     row()
                         .id(("tab", i))
@@ -249,32 +250,25 @@ impl Workspace {
                         .px_2()
                         .cursor_pointer()
                         .border_r_1()
-                        .border_color(t.line)
+                        .border_color(t.line.opacity(0.55))
                         .text_xs()
-                        .text_color(t.muted)
-                        .when(Some(i) == self.tabs.active, |r| {
-                            r.bg(t.bg).text_color(t.text).child(
+                        .text_color(if is_active { t.text } else { t.muted })
+                        .when(is_active, |r| {
+                            r.bg(t.bg).font_weight(FontWeight::MEDIUM).child(
                                 div()
                                     .absolute()
-                                    .top(px(0.))
-                                    .left(px(0.))
+                                    .bottom_0()
+                                    .left_0()
                                     .w_full()
-                                    .h(px(2.))
-                                    .bg(t.accent),
+                                    .h(px(1.))
+                                    .bg(t.bg),
                             )
                         })
-                        .hover(|r| r.bg(t.raised))
+                        .hover(move |r| r.bg(if is_active { t.bg } else { t.raised }))
                         .when(n < 6, |r| {
                             r.child(
-                                icon(
-                                    "cc",
-                                    if self.tabs.active == Some(i) {
-                                        t.accent
-                                    } else {
-                                        t.muted
-                                    },
-                                )
-                                .size(px(14.)),
+                                icon("cc", if is_active { t.accent } else { t.muted })
+                                    .size(px(14.)),
                             )
                         })
                         .child(div().min_w_0().flex_1().truncate().child(label))
@@ -284,9 +278,9 @@ impl Workspace {
                                 .size(px(20.))
                                 .flex_none()
                                 .justify_center()
-                                .rounded_md()
+                                .rounded(px(t.radius * 0.7))
                                 .hover(|r| r.bg(t.line))
-                                .child(icon("x", t.muted).size(px(14.)))
+                                .child(icon("x", t.muted).size(px(13.)))
                                 .on_click(cx.listener(move |v, _, _, cx| {
                                     cx.stop_propagation();
                                     v.close_tab(i, cx)
@@ -299,12 +293,26 @@ impl Workspace {
                         .on_click(cx.listener(move |v, _, _, cx| v.switch_tab(i, cx))),
                 );
             }
+            strip = strip.child(div().flex_1().min_w(px(8.))).child(
+                tool(t, "tab-open-file")
+                    .size(px(28.))
+                    .px_0()
+                    .justify_center()
+                    .when(!self.idle(), |d| d.opacity(0.45))
+                    .child(icon("plus", t.muted).size(px(15.)))
+                    .tooltip(move |_, cx| {
+                        cx.new(|_| dock::Hint(t, "Open file (Ctrl+O)".into()))
+                            .into()
+                    })
+                    .on_click(cx.listener(|v, _, _, cx| {
+                        if v.idle() {
+                            v.pick(false, cx);
+                        }
+                    })),
+            );
             area = area.child(strip)
         }
-        area.child(self.preview_panel(width, cx)).when(
-            self.menu == Some("translate") && self.session.document.is_some(),
-            |d| d.child(self.translation_menu(cx)),
-        )
+        area.child(self.preview_panel(width, cx))
     }
 }
 

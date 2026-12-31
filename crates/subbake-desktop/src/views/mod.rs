@@ -2,6 +2,7 @@ mod agent;
 mod alignment;
 mod appearance;
 mod chrome;
+mod css_settings;
 mod dock;
 mod find;
 mod launcher;
@@ -25,13 +26,14 @@ use crate::tasks::{self, Active, Command, Outcome, Update};
 use crate::theme::Theme;
 use futures_lite::future::FutureExt;
 use gpui::{
-    App, Context, Div, Entity, ExternalPaths, FocusHandle, FontWeight, KeyDownEvent,
-    PathPromptOptions, UniformListScrollHandle, Window, div, prelude::*, px, relative,
+    Animation, AnimationExt, App, Context, Div, Entity, ExternalPaths, FocusHandle, FontWeight,
+    KeyDownEvent, PathPromptOptions, UniformListScrollHandle, Window, div, ease_out_quint,
+    prelude::*, px, relative,
 };
 use settings::Editor;
-use std::path::PathBuf;
+use std::{cell::RefCell, collections::HashMap, path::PathBuf, rc::Rc, time::Duration};
 
-const BAR_HEIGHT: f32 = 34.;
+const BAR_HEIGHT: f32 = 36.;
 pub struct Workspace {
     timing: subbake_runtime::alignment::Panel,
     drag_time: Option<(f32, f32, usize, f32)>,
@@ -73,10 +75,19 @@ pub struct Workspace {
     selected: Option<usize>,
     scroll: UniformListScrollHandle,
     menu: Option<&'static str>,
+    choice_bounds: Rc<RefCell<HashMap<&'static str, gpui::Bounds<gpui::Pixels>>>>,
     editor: Option<Editor>,
     options: bool,
     agent: bool,
     chat: agent::Chat,
+    last_window_background: Option<gpui::WindowBackgroundAppearance>,
+    applied_blur_key: Option<(crate::preferences::Material, u32, u32)>,
+    css_overrides: crate::css_theme::CssOverrides,
+    css_warnings: Vec<String>,
+    css_file_mtime: Option<std::time::SystemTime>,
+    css_checked_at: Option<std::time::Instant>,
+    css_path_input: Entity<crate::components::input::Input>,
+    css_editor: Entity<crate::components::input::Input>,
 }
 
 impl Workspace {
@@ -86,6 +97,10 @@ impl Workspace {
         window: &mut Window,
         cx: &mut App,
     ) -> Entity<Self> {
+        let initial_dark = prefs.is_dark(window);
+        let css_path_input = crate::components::input::Input::new(prefs.css_path.clone(), cx);
+        let css_editor =
+            crate::components::input::Input::multiline(prefs.custom_css.clone(), 230., cx);
         let view = cx.new(|cx: &mut Context<Self>| {
             let focus = cx.focus_handle();
             focus.focus(window, cx);
@@ -115,7 +130,7 @@ impl Workspace {
                 local: Default::default(),
                 session: Session::default(),
                 focus,
-                theme: Theme::from_preferences(&prefs),
+                theme: Theme::from_preferences_with(&prefs, initial_dark),
                 prefs,
                 palette: None,
                 active: None,
@@ -130,11 +145,21 @@ impl Workspace {
                 selected: None,
                 scroll: UniformListScrollHandle::new(),
                 menu: None,
+                choice_bounds: Default::default(),
                 editor: None,
                 options: false,
                 agent: false,
                 chat: agent::Chat::new(cx),
+                last_window_background: None,
+                applied_blur_key: None,
+                css_overrides: Default::default(),
+                css_warnings: Vec::new(),
+                css_file_mtime: None,
+                css_checked_at: None,
+                css_path_input,
+                css_editor,
             };
+            view.reload_css();
             view.run(Command::Load, cx);
             view
         });
@@ -571,8 +596,11 @@ impl Workspace {
         } else {
             (t.muted, "Ready".into())
         };
+        let has_notice = s.error.is_some() || s.config_error.is_some() || s.message.is_some();
         bar = bar
-            .child(div().size(px(7.)).rounded_full().bg(color))
+            .when(has_notice, |bar| {
+                bar.child(div().size(px(7.)).rounded_full().bg(color))
+            })
             .child(
                 div()
                     .id("status")
@@ -625,7 +653,54 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let dark = self.prefs.is_dark(window);
+        let now = std::time::Instant::now();
+        let check_due = self
+            .css_checked_at
+            .is_none_or(|last| now.saturating_duration_since(last).as_secs_f32() >= 1.0);
+        if check_due {
+            self.css_checked_at = Some(now);
+            let mtime = crate::css_theme::file_mtime(&self.prefs.css_path);
+            if mtime.is_some() && mtime != self.css_file_mtime {
+                self.reload_css();
+            }
+        }
+        self.theme = Theme::from_preferences_with(&self.prefs, dark);
+        self.css_overrides.apply(&mut self.theme);
+        let rem_pct = self
+            .css_overrides
+            .font_scale
+            .unwrap_or(self.prefs.font_scale);
+        let target_rem = px(16. * f32::from(rem_pct) / 100.);
+        if (f32::from(window.rem_size()) - f32::from(target_rem)).abs() > 0.01 {
+            window.set_rem_size(target_rem);
+        }
+        let wanted_bg = self.prefs.background();
+        if self.last_window_background != Some(wanted_bg) {
+            window.set_background_appearance(wanted_bg);
+            self.last_window_background = Some(wanted_bg);
+            self.applied_blur_key = None;
+        }
+        let display_scale = window.scale_factor();
+        let blur_key = (
+            self.prefs.material,
+            (f32::from(window.viewport_size().width) * display_scale)
+                .round()
+                .max(1.) as u32,
+            (f32::from(window.viewport_size().height) * display_scale)
+                .round()
+                .max(1.) as u32,
+        );
+        if self.applied_blur_key != Some(blur_key) {
+            crate::backdrop::apply_x11_blur(window, &self.prefs);
+            self.applied_blur_key = Some(blur_key);
+        }
         let t = self.theme;
+        let root_font_family = self
+            .css_overrides
+            .font_family
+            .clone()
+            .or_else(|| self.prefs.ui_font_family().map(str::to_owned));
         let editing = self.editor.is_some();
         if self.media.is_some() && !self.focus.is_focused(window) {
             self.focus.focus(window, cx);
@@ -650,11 +725,19 @@ impl Render for Workspace {
         if open {
             self.last_options = self.options;
         }
-        let reveal = self.reveal.update(open, animate && !switching, window);
+        let reduce_motion = cx.reduce_motion();
+        let pace = self.prefs.pace_factor();
+        let reveal = self
+            .reveal
+            .update(open, animate && !switching, reduce_motion, pace, window);
         let files = self.series.as_ref().is_some_and(|s| !s.snapshot.collapsed);
-        let left_slide =
-            self.left_reveal
-                .update(files && !editing, animate && self.series.is_some(), window);
+        let left_slide = self.left_reveal.update(
+            files && !editing,
+            animate && self.series.is_some(),
+            reduce_motion,
+            pace,
+            window,
+        );
         let titlebar = row()
             .w_full()
             .h(px(BAR_HEIGHT))
@@ -692,6 +775,36 @@ impl Render for Workspace {
                         w.show_window_menu(e.position)
                     }),
             )
+            .when(!editing, |bar| {
+                bar.child(
+                    tool(t, "title-open-file")
+                        .size(px(28.))
+                        .px_0()
+                        .justify_center()
+                        .when(!self.idle(), |d| d.opacity(0.45))
+                        .child(icon("folder", t.muted).size(px(16.)))
+                        .tooltip(move |_, cx| {
+                            cx.new(|_| dock::Hint(t, "Open file (Ctrl+O)".into()))
+                                .into()
+                        })
+                        .on_click(cx.listener(|v, _, _, cx| {
+                            if v.idle() {
+                                v.pick(false, cx);
+                            }
+                        })),
+                )
+                .child(
+                    tool(t, "title-settings")
+                        .size(px(28.))
+                        .px_0()
+                        .justify_center()
+                        .child(icon("gear", t.muted).size(px(16.)))
+                        .tooltip(move |_, cx| {
+                            cx.new(|_| dock::Hint(t, "Settings (Ctrl+,)".into())).into()
+                        })
+                        .on_click(cx.listener(|v, _, w, cx| v.settings(w, cx))),
+                )
+            })
             .when(editing, |el| {
                 el.child(
                     tool(t, "back")
@@ -722,10 +835,13 @@ impl Render for Workspace {
             self.timing.step(0);
         }
         let shown = self.terminal.visible && !editing;
-        let slide = self
-            .terminal
-            .slide
-            .update(shown, self.prefs.motion && !editing, window);
+        let slide = self.terminal.slide.update(
+            shown,
+            self.prefs.motion && !editing,
+            reduce_motion,
+            pace,
+            window,
+        );
         let height = self
             .terminal
             .height
@@ -807,6 +923,7 @@ impl Render for Workspace {
             .relative()
             .text_color(t.text)
             .text_sm()
+            .when_some(root_font_family, |d, fam| d.font_family(fam))
             .track_focus(&self.focus)
             .on_mouse_move(cx.listener(|v, e: &gpui::MouseMoveEvent, window, cx| {
                 if let Some((x, _, _, delta)) = &mut v.drag_time {
@@ -992,6 +1109,12 @@ impl Render for Workspace {
                         view.translate(cx);
                     }
                 } else if key.key == "escape" {
+                    if view.menu.is_some() {
+                        view.menu = None;
+                        cx.stop_propagation();
+                        cx.notify();
+                        return;
+                    }
                     if drawer && view.agent && view.menu.is_none() {
                         view.toggle_agent(cx);
                         return;
@@ -1033,7 +1156,7 @@ impl Render for Workspace {
                     .flex_1()
                     .min_h_0()
                     .child(workspace)
-                    .when(drawer && open, |el| {
+                    .when(drawer && reveal > 0., |el| {
                         el.child(
                             div()
                                 .id("drawer-backdrop")
@@ -1041,6 +1164,7 @@ impl Render for Workspace {
                                 .inset_0()
                                 .occlude()
                                 .bg(gpui::rgba(0x00000066))
+                                .opacity(reveal)
                                 .on_click(cx.listener(|v, _, _, cx| {
                                     if v.agent {
                                         v.toggle_agent(cx)
@@ -1051,6 +1175,33 @@ impl Render for Workspace {
                         )
                     })
                     .when(reveal > 0., |el| {
+                        let pane = (if self.last_options {
+                            self.sidebar(cx)
+                        } else {
+                            self.agent_panel(window, cx)
+                        })
+                        .w(px(self.right.min(width)))
+                        .h_full()
+                        .overflow_hidden()
+                        .relative()
+                        .child(self.splitter(true, cx));
+                        let pane = if self.prefs.motion {
+                            pane.with_animation(
+                                if self.last_options {
+                                    "dock-pane-options"
+                                } else {
+                                    "dock-pane-agent"
+                                },
+                                Animation::new(
+                                    Duration::from_millis((120.0 * pace).round() as u64),
+                                )
+                                .with_easing(ease_out_quint()),
+                                |d, delta| d.opacity(delta),
+                            )
+                            .into_any_element()
+                        } else {
+                            pane.into_any_element()
+                        };
                         el.child(
                             div()
                                 .w(px(right))
@@ -1058,18 +1209,7 @@ impl Render for Workspace {
                                 .h_full()
                                 .overflow_hidden()
                                 .when(drawer, |p| p.absolute().right_0().top_0().occlude())
-                                .child(
-                                    (if self.last_options {
-                                        self.sidebar(cx)
-                                    } else {
-                                        self.agent_panel(cx)
-                                    })
-                                    .w(px(self.right.min(width)))
-                                    .h_full()
-                                    .overflow_hidden()
-                                    .relative()
-                                    .child(self.splitter(true, cx)),
-                                ),
+                                .child(pane),
                         )
                     }),
             )

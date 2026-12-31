@@ -55,6 +55,7 @@ pub struct BackendConfig {
     /// Timeout for each provider HTTP attempt. Idle approval time is outside
     /// this boundary because no request future exists while approval is pending.
     pub timeout_seconds: f64,
+    pub no_auth: bool,
 }
 
 impl BackendConfig {
@@ -74,6 +75,7 @@ impl BackendConfig {
             auth_header: None,
             auth_prefix: None,
             timeout_seconds: crate::llm_backends::default_timeout_seconds(),
+            no_auth: false,
         }
     }
     pub fn resolved_api_key(&self) -> Option<String> {
@@ -97,6 +99,7 @@ impl BackendConfig {
             resolve_env_var(name).or_else(|| resolve_env_var(default_api_key_env(&self.id)));
         match value {
             Some(key) if !key.contains(['\r', '\n']) => Ok(key),
+            _ if self.no_auth => Ok(String::new()),
             _ => Err(AdapterError::Authentication {
                 message: "Missing API key. Set api_key or api_key_env.".into(),
             }),
@@ -255,5 +258,25 @@ mod tests {
         let mut config = BackendConfig::new("mock", "x");
         config.timeout_seconds = f64::INFINITY;
         assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn no_auth_returns_empty_key_only_when_credentials_absent() {
+        const ABSENT_ENV: &str = "SUBBAKE_TEST_NO_AUTH_ABSENT_7D31C0A4";
+        let mut config = BackendConfig::new("local-noauth", "x");
+        config.api_key_env = Some(ABSENT_ENV.to_owned());
+        assert!(config.require_key().is_err());
+
+        config.no_auth = true;
+        assert_eq!(config.require_key().expect("no_auth key").as_str(), "");
+
+        config.api_key = Some("inline-key".to_owned());
+        assert_eq!(config.require_key().expect("inline key"), "inline-key");
+
+        let path_value = std::env::var("PATH").expect("PATH set");
+        assert!(!path_value.is_empty());
+        config.api_key = None;
+        config.api_key_env = Some("PATH".to_owned());
+        assert_eq!(config.require_key().expect("env key"), path_value);
     }
 }

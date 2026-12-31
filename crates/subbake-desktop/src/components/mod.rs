@@ -1,6 +1,9 @@
 pub mod input;
 use crate::theme::Theme;
-use gpui::{Div, ElementId, FontWeight, SharedString, Stateful, div, prelude::*, px, rgb};
+use gpui::{
+    AnimationExt, Div, ElementId, FontWeight, Pixels, SharedString, SpringAnimation, SpringConfig,
+    Stateful, div, prelude::*, px,
+};
 
 pub fn row() -> Div {
     div().flex().items_center()
@@ -9,7 +12,7 @@ pub fn column() -> Div {
     div().flex().flex_col()
 }
 
-pub fn button(
+fn base_button(
     t: Theme,
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -19,7 +22,7 @@ pub fn button(
         .id(id)
         .justify_center()
         .px_3()
-        .h(px(34.))
+        .h(px(t.control_h))
         .rounded(px(t.radius))
         .flex_none()
         .border_1()
@@ -29,18 +32,69 @@ pub fn button(
         .text_color(t.text)
         .font_weight(FontWeight::MEDIUM)
         .child(label.into())
-        .when(enabled, |b| {
-            b.cursor_pointer()
-                .hover(move |s| s.opacity(0.82).border_color(t.accent))
-        })
+        .when(enabled, |b| b.cursor_pointer())
         .when(!enabled, |b| b.opacity(0.45))
 }
 
+pub fn button(
+    t: Theme,
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    enabled: bool,
+) -> Stateful<Div> {
+    base_button(t, id, label, enabled).when(enabled, |b| {
+        b.hover(move |s| {
+            s.bg(t.tint.opacity(0.55))
+                .border_color(t.accent.opacity(0.65))
+        })
+        .active(|s| s.bg(t.tint).border_color(t.accent))
+    })
+}
+
 pub fn primary(t: Theme, id: &'static str, label: &'static str, enabled: bool) -> Stateful<Div> {
-    button(t, id, label, enabled)
+    base_button(t, id, label, enabled)
         .bg(t.accent)
         .border_color(t.accent)
-        .text_color(rgb(if t.dark { 0x281608 } else { 0xffffff }))
+        .text_color(primary_foreground(t))
+        .when(enabled, |b| {
+            b.hover(move |s| s.bg(t.accent.opacity(0.9)).border_color(t.accent))
+                .active(|s| s.bg(t.accent.opacity(0.82)))
+        })
+}
+
+pub fn primary_foreground(t: Theme) -> gpui::Hsla {
+    t.on_accent
+}
+
+pub fn switch(t: Theme, id: impl Into<ElementId>, checked: bool, animate: bool) -> Stateful<Div> {
+    let id: ElementId = id.into();
+    let left = if checked { px(19.) } else { px(3.) };
+    let track = div()
+        .id(id.clone())
+        .relative()
+        .w(px(36.))
+        .h(px(20.))
+        .flex_none()
+        .rounded_full()
+        .bg(if checked { t.accent } else { t.line });
+    let knob = div()
+        .absolute()
+        .top(px(3.))
+        .left(left)
+        .size(px(14.))
+        .rounded_full()
+        .bg(t.panel);
+    let knob = if animate {
+        knob.with_spring(
+            id,
+            SpringAnimation::new(SpringConfig::new(360., 38., 1.)).to(left),
+            |el, position: Pixels| el.left(position),
+        )
+        .into_any_element()
+    } else {
+        knob.into_any_element()
+    };
+    track.child(knob)
 }
 
 pub fn icon(name: &str, color: gpui::Hsla) -> gpui::Svg {
@@ -104,14 +158,19 @@ pub fn icon(name: &str, color: gpui::Hsla) -> gpui::Svg {
         .text_color(color)
 }
 
-pub fn tool(t: Theme, id: &'static str) -> Stateful<Div> {
+pub fn tool_base(t: Theme, id: &'static str) -> Stateful<Div> {
     row()
         .id(id)
         .flex_none()
         .gap_2()
         .px_2()
-        .h(px(34.))
+        .h(px(t.control_h))
         .rounded(px(t.radius))
         .cursor_pointer()
+}
+
+pub fn tool(t: Theme, id: &'static str) -> Stateful<Div> {
+    tool_base(t, id)
         .hover(move |s| s.bg(t.raised))
+        .active(|s| s.bg(t.tint))
 }

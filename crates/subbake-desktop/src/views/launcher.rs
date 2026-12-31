@@ -55,8 +55,10 @@ fn start_actions() -> [Item; 4] {
 }
 impl Workspace {
     pub(super) fn save_appearance(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        self.theme = Theme::from_preferences(&self.prefs);
+        self.theme = Theme::from_preferences_with(&self.prefs, self.prefs.is_dark(w));
         w.set_background_appearance(self.prefs.background());
+        self.last_window_background = Some(self.prefs.background());
+        self.applied_blur_key = None;
         if self.prefs.save().is_err() {
             self.session.error = Some("Could not save Studio preferences".into())
         }
@@ -289,28 +291,27 @@ impl Workspace {
         let offset = i.saturating_sub(7);
         let mut panel = column()
             .w(px(540.))
+            .max_w_full()
+            .min_w_0()
             .p_3()
             .gap_1()
             .rounded(px(t.radius * 1.4))
-            .bg(t.panel)
+            .bg(t.popover)
             .border_1()
             .border_color(t.line)
             .shadow_lg()
             .child(
                 row()
                     .justify_between()
+                    .gap_3()
                     .pb_2()
                     .text_color(t.muted)
-                    .child(if p.quick {
+                    .child(div().min_w_0().truncate().child(if p.quick {
                         "Quick open"
                     } else {
                         "Command palette"
-                    })
-                    .child(
-                        div()
-                            .text_xs()
-                            .child("↑ ↓  Navigate     Enter  Select     Esc  Close"),
-                    ),
+                    }))
+                    .child(div().flex_none().text_xs().child("↑↓  ·  Enter  ·  Esc")),
             )
             .child(p.input.clone());
         if items.is_empty() {
@@ -319,6 +320,23 @@ impl Workspace {
         for (j, item) in items.into_iter().enumerate().skip(offset).take(8) {
             panel = panel.child(self.action_row(item, j, i == j, cx));
         }
+        let panel = panel
+            .id("command-panel")
+            .on_mouse_down_out(cx.listener(|v, _, w, cx| v.palette_key("escape", w, cx)));
+        let panel = if self.prefs.motion {
+            panel
+                .with_animation(
+                    "command-palette-enter",
+                    Animation::new(Duration::from_millis(
+                        (150.0 * self.prefs.pace_factor()).round() as u64,
+                    ))
+                    .with_easing(ease_out_quint()),
+                    |d, delta| d.opacity(delta),
+                )
+                .into_any_element()
+        } else {
+            panel.into_any_element()
+        };
         div()
             .absolute()
             .inset_0()
@@ -326,107 +344,144 @@ impl Workspace {
             .flex()
             .justify_center()
             .items_start()
+            .px_4()
             .pt(px(46.))
             .bg(gpui::rgba(0x100c0a65))
-            .child(
-                panel
-                    .id("command-panel")
-                    .on_mouse_down_out(cx.listener(|v, _, w, cx| v.palette_key("escape", w, cx))),
-            )
+            .child(panel)
     }
     pub(super) fn welcome(&self, cx: &Context<Self>) -> Div {
+        static LOGO: std::sync::LazyLock<std::sync::Arc<gpui::Image>> =
+            std::sync::LazyLock::new(|| {
+                std::sync::Arc::new(gpui::Image::from_bytes(
+                    gpui::ImageFormat::Svg,
+                    include_bytes!("../../assets/subbake.svg").to_vec(),
+                ))
+            });
         let t = self.theme;
-        let heading = |title: &'static str| {
-            div()
-                .px_3()
-                .mb_2()
-                .text_xs()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(t.muted)
-                .child(title)
-        };
-        let mut left = column().flex_1().min_w_0().gap_1().child(heading("START"));
-        for (i, item) in start_actions()
-            .into_iter()
-            .filter(|i| !matches!(i.action, Action::Settings))
-            .enumerate()
-        {
-            left = left.child(self.action_row(item, i, false, cx))
-        }
-        let mut right = column().flex_1().min_w_0().gap_1().child(heading("RECENT"));
+        let mut content = column()
+            .w_full()
+            .max_w(px(620.))
+            .p_4()
+            .child(
+                row()
+                    .px_2()
+                    .gap_3()
+                    .child(gpui::img(LOGO.clone()).size(px(34.)).flex_none())
+                    .child(
+                        column()
+                            .min_w_0()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_2xl()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child("SubBake Studio"),
+                            )
+                            .child(div().text_sm().text_color(t.muted).child(
+                                "Drop subtitles, media or a series folder anywhere to begin.",
+                            )),
+                    ),
+            )
+            .child(
+                row()
+                    .mt_5()
+                    .px_2()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(
+                        primary(t, "welcome-open-file", "Open file", self.idle()).on_click(
+                            cx.listener(|v, _, w, cx| {
+                                if v.idle() {
+                                    v.invoke(&Action::File, w, cx)
+                                }
+                            }),
+                        ),
+                    )
+                    .child(
+                        button(t, "welcome-open-folder", "Open folder", self.idle()).on_click(
+                            cx.listener(|v, _, w, cx| {
+                                if v.idle() {
+                                    v.invoke(&Action::Folder, w, cx)
+                                }
+                            }),
+                        ),
+                    ),
+            )
+            .child(
+                div()
+                    .mt_6()
+                    .mb_1()
+                    .px_2()
+                    .text_sm()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(t.muted)
+                    .child("Recent"),
+            );
         if self.prefs.recent.is_empty() {
-            right = right.child(
-                column().p_3().gap_2().child("No recent projects").child(
-                    div()
-                        .text_color(t.muted)
-                        .child("Files and folders you open will appear here."),
-                ),
+            content = content.child(
+                div()
+                    .px_2()
+                    .py_2()
+                    .text_sm()
+                    .text_color(t.muted)
+                    .child("Files and folders you open will appear here."),
             );
         }
         for (i, path) in self.prefs.recent.iter().take(4).enumerate() {
-            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let name = path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
             let parent = path.parent().unwrap_or(path).display().to_string();
             let path = path.clone();
-            right = right.child(
-                column()
+            content = content.child(
+                row()
                     .id(("recent", i))
-                    .h(px(48.))
-                    .justify_center()
-                    .px_3()
+                    .w_full()
+                    .h(px(46.))
+                    .px_2()
+                    .items_center()
                     .rounded(px(t.radius))
                     .cursor_pointer()
                     .hover(|b| b.bg(t.raised))
-                    .child(div().truncate().child(name.into_owned()))
-                    .child(div().text_xs().text_color(t.muted).truncate().child(parent))
+                    .child(
+                        column()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(2.))
+                            .child(div().text_sm().truncate().child(name))
+                            .child(div().text_xs().text_color(t.muted).truncate().child(parent)),
+                    )
                     .on_click(cx.listener(move |v, _, w, cx| {
                         v.invoke(&Action::Recent(path.clone()), w, cx)
                     })),
             );
         }
+        content = content.child(
+            row()
+                .mt_5()
+                .px_2()
+                .gap_6()
+                .text_xs()
+                .text_color(t.muted)
+                .child("Ctrl+P  Quick open")
+                .child("Ctrl+Shift+P  Commands"),
+        );
         column()
             .flex_1()
             .min_w_0()
             .items_center()
             .justify_center()
             .bg(t.bg)
-            .child(
-                column()
-                    .w_full()
-                    .max_w(px(720.))
-                    .px_6()
-                    .gap_3()
-                    .child(
-                        row()
-                            .px_3()
-                            .gap_2()
-                            .text_3xl()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("SubBake")
-                            .child(div().text_color(t.accent).child("Studio")),
-                    )
-                    .child(
-                        div()
-                            .px_3()
-                            .text_color(t.muted)
-                            .child("Drop subtitles, media or a series folder anywhere to begin."),
-                    )
-                    .child(
-                        div()
-                            .mt_5()
-                            .flex()
-                            .gap_6()
-                            .child(left)
-                            .child(div().w(px(1.)).bg(t.line))
-                            .child(right),
-                    ),
-            )
+            .p_4()
+            .child(content)
     }
 }
 
 #[derive(Clone, Copy)]
 pub(super) struct MenuState {
     switcher: bool,
-    opened: std::time::Instant,
     index: usize,
 }
 impl Workspace {
@@ -469,11 +524,7 @@ impl Workspace {
     pub(super) fn open_menu(&mut self, switcher: bool, w: &mut Window, cx: &mut Context<Self>) {
         self.focus.focus(w, cx);
         self.menu = None;
-        self.app_menu = Some(MenuState {
-            switcher,
-            opened: std::time::Instant::now(),
-            index: 0,
-        });
+        self.app_menu = Some(MenuState { switcher, index: 0 });
         cx.notify()
     }
     pub(super) fn menu_key(&mut self, key: &str, w: &mut Window, cx: &mut Context<Self>) {
@@ -562,32 +613,23 @@ impl Workspace {
     pub(super) fn menu_popup(
         &self,
         state: MenuState,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &Context<Self>,
     ) -> Div {
         let t = self.theme;
         let items = self.menu_items(state.switcher);
         let left = if state.switcher { 38. } else { 8. };
-        let progress = if self.prefs.motion {
-            (state.opened.elapsed().as_secs_f32() / 0.20).min(1.)
-        } else {
-            1.
-        };
-        if progress < 1. {
-            window.request_animation_frame()
-        }
         let panel = column()
             .id("menu-popup")
             .absolute()
             .left(px(left))
-            .opacity(progress)
-            .top(px(8. * (1. - progress)))
+            .top(px(4.))
             .w(px(if state.switcher { 400. } else { 290. }))
             .p_1()
             .rounded_md()
             .border_1()
             .border_color(t.line)
-            .bg(t.panel)
+            .bg(t.popover)
             .shadow_lg()
             .text_color(t.text)
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -622,6 +664,20 @@ impl Workspace {
                     }))
                     .on_click(cx.listener(move |v, _, w, cx| v.invoke(&item.action, w, cx)))
             }));
+        let panel = if self.prefs.motion {
+            panel
+                .with_animation(
+                    "menu-popup-enter",
+                    Animation::new(Duration::from_millis(
+                        (140.0 * self.prefs.pace_factor()).round() as u64,
+                    ))
+                    .with_easing(ease_out_quint()),
+                    |d, delta| d.opacity(delta).top(px(4. - 4. * delta)),
+                )
+                .into_any_element()
+        } else {
+            panel.into_any_element()
+        };
         div()
             .absolute()
             .top(px(BAR_HEIGHT))

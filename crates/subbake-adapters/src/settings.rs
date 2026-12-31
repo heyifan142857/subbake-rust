@@ -61,6 +61,7 @@ pub struct BackendSettings {
     pub auth_header: Option<String>,
     pub auth_prefix: Option<String>,
     pub timeout_seconds: f64,
+    pub no_auth: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -140,6 +141,7 @@ pub struct BackendOverrides {
     pub auth_header: Option<String>,
     pub auth_prefix: Option<String>,
     pub timeout_seconds: Option<f64>,
+    pub no_auth: Option<bool>,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
@@ -242,6 +244,7 @@ impl SettingsOverrides {
                 auth_header: settings.backend.auth_header.clone(),
                 auth_prefix: settings.backend.auth_prefix.clone(),
                 timeout_seconds: Some(settings.backend.timeout_seconds),
+                no_auth: Some(settings.backend.no_auth),
             },
             reviewer_backend: settings.reviewer_backend.as_ref().map(backend_overrides),
             agent: AgentOverrides {
@@ -330,7 +333,8 @@ impl BackendOverrides {
             api_key_env,
             auth_header,
             auth_prefix,
-            timeout_seconds
+            timeout_seconds,
+            no_auth
         );
     }
 }
@@ -412,6 +416,7 @@ fn backend_overrides(settings: &BackendSettings) -> BackendOverrides {
         auth_header: settings.auth_header.clone(),
         auth_prefix: settings.auth_prefix.clone(),
         timeout_seconds: Some(settings.timeout_seconds),
+        no_auth: Some(settings.no_auth),
     }
 }
 
@@ -457,6 +462,7 @@ impl Default for ResolvedSettings {
                 auth_header: None,
                 auth_prefix: None,
                 timeout_seconds: crate::llm_backends::default_timeout_seconds(),
+                no_auth: false,
             },
             reviewer_backend: None,
             agent: AgentDomainSettings {
@@ -532,6 +538,7 @@ impl ResolvedSettings {
             auth_header,
             auth_prefix,
             timeout_seconds,
+            no_auth,
         } = overrides.backend;
         if let Some(value) = id {
             self.backend.id = value;
@@ -562,6 +569,9 @@ impl ResolvedSettings {
         }
         if let Some(value) = timeout_seconds {
             self.backend.timeout_seconds = value;
+        }
+        if let Some(value) = no_auth {
+            self.backend.no_auth = value;
         }
         if let Some(reviewer) = overrides.reviewer_backend {
             let mut settings = self
@@ -1003,6 +1013,9 @@ pub(crate) fn apply_backend_overrides(settings: &mut BackendSettings, overrides:
     if let Some(value) = overrides.timeout_seconds {
         settings.timeout_seconds = value;
     }
+    if let Some(value) = overrides.no_auth {
+        settings.no_auth = value;
+    }
 }
 
 pub(crate) fn backend_config(settings: &BackendSettings) -> BackendConfig {
@@ -1019,6 +1032,7 @@ pub(crate) fn backend_config(settings: &BackendSettings) -> BackendConfig {
         auth_header: settings.auth_header.clone(),
         auth_prefix: settings.auth_prefix.clone(),
         timeout_seconds: settings.timeout_seconds,
+        no_auth: settings.no_auth,
     }
 }
 

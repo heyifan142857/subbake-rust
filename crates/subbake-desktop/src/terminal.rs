@@ -1,11 +1,237 @@
 //! One independent local shell per terminal pane. No Agent or translation code can send input.
+use crate::preferences::Preferences;
 use async_channel::{Receiver, Sender};
+use gpui::{App, Font, FontFeatures, FontWeight, px};
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 use std::{
     io::{Read, Write},
-    path::PathBuf,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
     thread,
 };
+
+const FALLBACK_FONTS: [&str; 5] = [
+    "JetBrains Mono",
+    "Noto Sans Mono",
+    "DejaVu Sans Mono",
+    "Liberation Mono",
+    "Ubuntu Mono",
+];
+
+#[derive(Clone)]
+pub struct TermMetrics {
+    pub family: String,
+    pub font: Font,
+    pub font_px: f32,
+    pub line_px: f32,
+    pub cell_width: f32,
+}
+
+pub fn line_height_px(prefs: &Preferences) -> f32 {
+    let font_px = prefs.terminal_font_size.clamp(8, 36) as f32;
+    (font_px * prefs.terminal_line_height_percent.clamp(105, 200) as f32 / 100.0)
+        .round()
+        .max(font_px)
+}
+
+impl TermMetrics {
+    pub fn new(prefs: &Preferences, cx: &App) -> Self {
+        let names = cx.text_system().all_font_names();
+        let family = if prefs.terminal_font_family != "auto"
+            && !prefs.terminal_font_family.trim().is_empty()
+        {
+            prefs.terminal_font_family.clone()
+        } else {
+            FALLBACK_FONTS
+                .into_iter()
+                .find(|name| names.iter().any(|n| n.as_str() == *name))
+                .unwrap_or("monospace")
+                .to_owned()
+        };
+        let font_px = prefs.terminal_font_size.clamp(8, 36) as f32;
+        let mut font = gpui::font(family.clone());
+        font.weight = FontWeight(prefs.terminal_font_weight.clamp(100, 900) as f32);
+        font.features = if prefs.terminal_font_ligatures {
+            FontFeatures::default()
+        } else {
+            FontFeatures::disable_ligatures()
+        };
+        let font_id = cx.text_system().resolve_font(&font);
+        let cell_width = cx
+            .text_system()
+            .advance(font_id, px(font_px), 'M')
+            .map_or(font_px * 0.6, |s| f32::from(s.width))
+            .max(3.0);
+        Self {
+            family,
+            line_px: line_height_px(prefs),
+            font,
+            font_px,
+            cell_width,
+        }
+    }
+}
+
+pub fn is_executable_file(path: &Path) -> bool {
+    path.is_file()
+        && path
+            .metadata()
+            .is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
+}
+
+pub fn resolve_executable(path: &Path) -> Option<PathBuf> {
+    if path.as_os_str().is_empty() {
+        return None;
+    }
+    if !path.to_string_lossy().contains('/') {
+        let search = std::env::var_os("PATH")?;
+        for dir in std::env::split_paths(&search) {
+            let candidate = dir.join(path);
+            if is_executable_file(&candidate) {
+                return Some(if candidate.is_absolute() {
+                    candidate
+                } else {
+                    std::env::current_dir().ok()?.join(candidate)
+                });
+            }
+        }
+        return None;
+    }
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir().ok()?.join(path)
+    };
+    is_executable_file(&absolute).then_some(absolute)
+}
+
+pub fn expand_home(input: &str) -> PathBuf {
+    if (input == "~" || input.starts_with("~/"))
+        && let Some(home) = std::env::var_os("HOME")
+    {
+        let home = PathBuf::from(home);
+        return if input == "~" {
+            home
+        } else {
+            home.join(&input[2..])
+        };
+    }
+    PathBuf::from(input)
+}
+
+pub fn split_shell_words(input: &str) -> Result<Vec<String>, String> {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Quote {
+        None,
+        Single,
+        Double,
+    }
+    if input.contains('\0') {
+        return Err("arguments cannot contain NUL bytes".into());
+    }
+    let mut words = Vec::new();
+    let mut current = String::new();
+    let mut started = false;
+    let mut quote = Quote::None;
+    let mut chars = input.chars();
+    while let Some(ch) = chars.next() {
+        match quote {
+            Quote::None => match ch {
+                c if c.is_whitespace() => {
+                    if started {
+                        words.push(std::mem::take(&mut current));
+                        started = false;
+                    }
+                }
+                '\'' => {
+                    quote = Quote::Single;
+                    started = true;
+                }
+                '"' => {
+                    quote = Quote::Double;
+                    started = true;
+                }
+                '\\' => {
+                    let escaped = chars
+                        .next()
+                        .ok_or_else(|| "unterminated escape at end of arguments".to_string())?;
+                    current.push(escaped);
+                    started = true;
+                }
+                _ => {
+                    current.push(ch);
+                    started = true;
+                }
+            },
+            Quote::Single => {
+                if ch == '\'' {
+                    quote = Quote::None;
+                } else {
+                    current.push(ch);
+                }
+            }
+            Quote::Double => match ch {
+                '"' => quote = Quote::None,
+                '\\' => {
+                    let escaped = chars
+                        .next()
+                        .ok_or_else(|| "unterminated escape inside double quotes".to_string())?;
+                    if escaped == '"' || escaped == '\\' {
+                        current.push(escaped);
+                    } else {
+                        current.push('\\');
+                        current.push(escaped);
+                    }
+                }
+                _ => current.push(ch),
+            },
+        }
+    }
+    match quote {
+        Quote::Single => return Err("unterminated single quote".into()),
+        Quote::Double => return Err("unterminated double quote".into()),
+        Quote::None => {}
+    }
+    if started {
+        words.push(current);
+    }
+    Ok(words)
+}
+
+pub fn parse_env_lines(input: &str) -> Result<Vec<(String, String)>, String> {
+    let mut entries = Vec::new();
+    for (index, line) in input.lines().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            return Err(format!("line {} must be KEY=VALUE", index + 1));
+        };
+        let key = key.trim();
+        let mut chars = key.chars();
+        let valid_first = chars
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_');
+        let valid_rest = chars.all(|c| c.is_ascii_alphanumeric() || c == '_');
+        if !valid_first || !valid_rest {
+            return Err(format!(
+                "invalid environment variable name on line {}",
+                index + 1
+            ));
+        }
+        entries.push((key.to_owned(), value.to_owned()));
+    }
+    Ok(entries)
+}
+
+pub struct ShellLaunch {
+    pub program: PathBuf,
+    pub args: Vec<String>,
+    pub cwd: PathBuf,
+    pub env: Vec<(String, String)>,
+    pub scrollback: usize,
+}
 
 pub fn default_shell() -> PathBuf {
     std::env::var_os("SHELL")
@@ -41,9 +267,19 @@ pub struct Process {
     child: Option<Box<dyn portable_pty::Child + Send + Sync>>,
 }
 impl Process {
+    #[cfg(test)]
     pub fn start(shell: PathBuf, directory: PathBuf) -> anyhow::Result<(Self, Receiver<Vec<u8>>)> {
+        Self::start_configured(ShellLaunch {
+            program: shell,
+            args: Vec::new(),
+            cwd: directory,
+            env: Vec::new(),
+            scrollback: 3000,
+        })
+    }
+    pub fn start_configured(launch: ShellLaunch) -> anyhow::Result<(Self, Receiver<Vec<u8>>)> {
         anyhow::ensure!(
-            shell.is_absolute() && shell.is_file(),
+            launch.program.is_absolute() && is_executable_file(&launch.program),
             "Choose a valid executable in Settings → Terminal"
         );
         let pair = native_pty_system().openpty(PtySize {
@@ -51,11 +287,19 @@ impl Process {
             rows: 12,
             ..Default::default()
         })?;
-        let mut command = CommandBuilder::new(&shell);
-        command.cwd(&directory);
-        command.env("SHELL", &shell);
+        let mut command = CommandBuilder::new(&launch.program);
+        command.args(&launch.args);
+        command.cwd(&launch.cwd);
+        command.env_remove("SHLVL");
+        command.env("SHELL", &launch.program);
         command.env("TERM", "xterm-256color");
         command.env("TERM_PROGRAM", "SubBake");
+        if std::env::var_os("LANG").is_none() {
+            command.env("LANG", "en_US.UTF-8");
+        }
+        for (key, value) in &launch.env {
+            command.env(key, value);
+        }
         let mut reader = pair.master.try_clone_reader()?;
         let mut writer = pair.master.take_writer()?;
         let child = pair.slave.spawn_command(command)?;
@@ -80,11 +324,11 @@ impl Process {
         });
         Ok((
             Self {
-                shell,
-                directory,
+                shell: launch.program,
+                directory: launch.cwd,
                 master: pair.master,
                 input,
-                parser: vt100::Parser::new(12, 80, 3000),
+                parser: vt100::Parser::new(12, 80, launch.scrollback),
                 child: Some(child),
             },
             receive,
@@ -183,6 +427,67 @@ mod tests {
         ] {
             let key = Keystroke::parse(key).expect("test keystroke");
             assert_eq!(encode(&key, application).as_deref(), Some(bytes));
+        }
+    }
+
+    #[test]
+    fn shell_words_handle_quotes_and_escapes() {
+        let words = split_shell_words(
+            r#"  --login  '/tmp/with space' "" "quoted \"word\"" "back\\slash" plain\ word ''  "#,
+        )
+        .expect("valid shell words");
+        assert_eq!(
+            words,
+            [
+                "--login",
+                "/tmp/with space",
+                "",
+                "quoted \"word\"",
+                "back\\slash",
+                "plain word",
+                "",
+            ]
+        );
+        assert!(
+            split_shell_words("   \t\n ")
+                .expect("valid test value")
+                .is_empty()
+        );
+        assert_eq!(
+            split_shell_words("'a\\b'").expect("valid test value"),
+            ["a\\b"]
+        );
+        assert_eq!(
+            split_shell_words("\"a\\qb\"").expect("valid test value"),
+            ["a\\qb"],
+            "backslash before non-special characters stays literal"
+        );
+    }
+
+    #[test]
+    fn shell_words_reject_unterminated_and_nul() {
+        for bad in ["'unclosed", "\"unclosed", "trail\\", "\"trail\\", "a\0b"] {
+            assert!(
+                split_shell_words(bad).is_err(),
+                "expected error for {bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn env_lines_validate_keys_and_keep_values() {
+        let parsed =
+            parse_env_lines("\n# comment\n  FOO_1 =hello world=a=b  \n_BAR=\n#OTHER=skip\n")
+                .expect("valid env lines");
+        assert_eq!(
+            parsed,
+            [
+                ("FOO_1".to_string(), "hello world=a=b  ".to_string()),
+                ("_BAR".to_string(), String::new()),
+            ]
+        );
+        for bad in ["MISSING", "1NUM=x", "HAS SPACE=x", "BAD-KEY=x", "=empty"] {
+            assert!(parse_env_lines(bad).is_err(), "expected error for {bad:?}");
         }
     }
 

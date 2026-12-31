@@ -286,7 +286,7 @@ impl Workspace {
                 .max_h_full()
                 .p_5()
                 .gap_3()
-                .bg(t.panel)
+                .bg(t.popover)
                 .border_1()
                 .border_color(t.line)
                 .rounded_lg()
@@ -435,6 +435,20 @@ impl Workspace {
                             })),
                         ),
                 );
+        let panel = if self.prefs.motion {
+            panel
+                .with_animation(
+                    "proof-dialog-enter",
+                    Animation::new(Duration::from_millis(
+                        (140.0 * self.prefs.pace_factor()).round() as u64,
+                    ))
+                    .with_easing(ease_out_quint()),
+                    |d, delta| d.opacity(delta),
+                )
+                .into_any_element()
+        } else {
+            panel.into_any_element()
+        };
         div()
             .absolute()
             .inset_0()

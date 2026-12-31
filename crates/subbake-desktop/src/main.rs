@@ -1,5 +1,8 @@
+mod backdrop;
 mod components;
+mod css_theme;
 mod preferences;
+mod themes;
 use subbake_runtime::{state, tasks};
 mod terminal;
 mod theme;

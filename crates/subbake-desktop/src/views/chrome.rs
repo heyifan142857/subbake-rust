@@ -15,8 +15,8 @@ impl Workspace {
                 row()
                     .id(id)
                     .justify_center()
-                    .size(px(30.))
-                    .rounded_full()
+                    .size(px(28.))
+                    .rounded(px(t.radius))
                     .hover(move |b| {
                         b.bg(if id == "close" {
                             t.danger.opacity(0.22)
@@ -24,7 +24,7 @@ impl Workspace {
                             t.text.opacity(0.10)
                         })
                     })
-                    .child(icon(id, t.text).size(px(16.)))
+                    .child(icon(id, t.muted).size(px(15.)))
                     .on_click(cx.listener(move |v, _, window, cx| match id {
                         "minimize" => window.minimize_window(),
                         "close" => {

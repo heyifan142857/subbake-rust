@@ -137,6 +137,9 @@ impl ConfigFile {
             let mut backend = self.backends.get(name).cloned().ok_or_else(|| {
                 ConfigError::invalid(format!("unknown translator backend `{name}`"))
             })?;
+            if backend.id.is_none() {
+                backend.id = Some(name.to_owned());
+            }
             backend.merge(overrides.backend);
             overrides.backend = backend;
         }
@@ -144,6 +147,9 @@ impl ConfigFile {
             let mut backend = self.backends.get(name).cloned().ok_or_else(|| {
                 ConfigError::invalid(format!("unknown reviewer backend `{name}`"))
             })?;
+            if backend.id.is_none() {
+                backend.id = Some(name.to_owned());
+            }
             if let Some(role_overrides) = overrides.reviewer_backend.take() {
                 backend.merge(role_overrides);
             }
@@ -648,6 +654,55 @@ mod tests {
             settings.translation.review_policy,
             subbake_core::ReviewPolicy::Full
         );
+    }
+
+    #[test]
+    fn backend_entry_without_id_defaults_to_its_table_key() {
+        let config = ConfigFile::parse(
+            r#"
+            version = 4
+            default_profile = "work"
+
+            [backends.localtest]
+            base_url = "http://127.0.0.1:1234/v1"
+            model = "x"
+            api_format = "openai_chat"
+            no_auth = true
+
+            [backends.explicit_mock]
+            id = "mock"
+            model = "mock-model"
+
+            [profiles.work]
+            translator = "localtest"
+            reviewer = "explicit_mock"
+            "#,
+        )
+        .expect("parse config");
+
+        let (settings, _) = config
+            .resolve(None, SettingsOverrides::default())
+            .expect("resolve config");
+        assert_eq!(settings.backend.id, "localtest");
+        assert!(settings.backend.no_auth);
+        assert_eq!(settings.backend_config().id, "localtest");
+        assert!(settings.backend_config().no_auth);
+        assert_eq!(
+            settings
+                .reviewer_backend
+                .as_ref()
+                .map(|backend| backend.id.as_str()),
+            Some("mock")
+        );
+
+        let explicit_only = ConfigFile::parse(
+            "version = 4\ndefaults = { translator = \"explicit_mock\" }\n[backends.explicit_mock]\nid = \"mock\"\nmodel = \"m\"\n",
+        )
+        .expect("parse explicit mock config");
+        let (resolved, _) = explicit_only
+            .resolve(None, SettingsOverrides::default())
+            .expect("resolve explicit mock");
+        assert_eq!(resolved.backend.id, "mock");
     }
 
     #[test]

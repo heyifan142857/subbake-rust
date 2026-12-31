@@ -164,37 +164,39 @@ impl Workspace {
         }).detach();
         cx.notify();
     }
-    pub(super) fn agent_panel(&self, cx: &Context<Self>) -> Div {
+    pub(super) fn agent_panel(&self, window: &Window, cx: &Context<Self>) -> Div {
         let t = self.theme;
         let chat = &self.chat;
         let idle = chat.cancel.is_none();
         let compact = self.right < 365.;
         let mut header = row()
+            .h(px(46.))
             .gap_2()
             .flex_none()
+            .px_4()
             .border_b_1()
             .border_color(t.line)
-            .p_3()
-            .when(compact, |d| d.p_1().gap_1())
-            .child(icon("star", t.accent))
+            .bg(if t.glass { t.inset } else { t.panel })
             .child(
                 div()
                     .flex_1()
+                    .min_w_0()
+                    .truncate()
                     .font_weight(FontWeight::SEMIBOLD)
                     .when(self.right > 225., |d| d.child("Agent")),
             );
         for (k, label) in [("plus", "New"), ("hist", "History"), ("undo", "Undo")] {
-            let action = if compact {
-                tool(t, k)
-                    .size(px(27.))
-                    .px_0()
-                    .justify_center()
-                    .child(icon(k, t.muted).size(px(15.)))
-                    .tooltip(move |_, cx| cx.new(|_| dock::Hint(t, label.into())).into())
-                    .when(!idle, |d| d.opacity(0.4))
-            } else {
-                button(t, k, label, idle)
-            };
+            let action = tool(t, k)
+                .h(px(28.))
+                .text_xs()
+                .text_color(t.muted)
+                .when(compact, |b| b.size(px(28.)).px_0().justify_center())
+                .child(icon(k, t.muted).size(px(14.)))
+                .when(!compact, |b| b.child(label))
+                .when(compact, |b| {
+                    b.tooltip(move |_, cx| cx.new(|_| dock::Hint(t, label.into())).into())
+                })
+                .when(!idle, |b| b.opacity(0.4));
             header = header.child(action.on_click(cx.listener(move |v, _, _, cx| {
                 if !idle {
                     return;
@@ -211,9 +213,13 @@ impl Workspace {
         }
         header = header.child(
             tool(t, "close-agent")
-                .child(icon("x", t.muted))
+                .size(px(28.))
+                .px_0()
+                .justify_center()
+                .child(icon("x", t.muted).size(px(15.)))
                 .on_click(cx.listener(|v, _, _, cx| v.toggle_agent(cx))),
         );
+        let empty = chat.messages.is_empty() && chat.sessions.is_empty();
         let mut body = column()
             .id(("conversation", chat.messages.len()))
             .flex_1()
@@ -221,12 +227,22 @@ impl Workspace {
             .overflow_y_scroll()
             .gap_3()
             .p_4();
-        if chat.messages.is_empty() && chat.sessions.is_empty() {
-            body = body
-                .child(div().text_lg().child("How can I help?"))
-                .child(div().text_color(t.muted).child(
-                "Open a file or folder. Attach the current file and selection only when needed.",
-            ));
+        if empty {
+            let hint = if self.session.document.is_some() || self.series.is_some() {
+                "Ask for a wording review, timing check, or a summary of quality issues."
+            } else {
+                "Open a subtitle file or folder first, then ask for a timing or wording review."
+            };
+            body = body.child(
+                div()
+                    .w_full()
+                    .max_w(px(310.))
+                    .flex_none()
+                    .text_sm()
+                    .line_height(px(21.))
+                    .text_color(t.muted)
+                    .child(hint),
+            );
         }
         for (i, s) in chat.sessions.iter().enumerate() {
             let id = s.id.clone();
@@ -239,6 +255,7 @@ impl Workspace {
             body = body.child(
                 div()
                     .flex_none()
+                    .line_height(px(20.))
                     .when(kind == "user", |d| {
                         d.ml_6().p_3().bg(t.raised).rounded(px(t.radius * 1.25))
                     })
@@ -291,6 +308,7 @@ impl Workspace {
             let p = &review.prompt;
             body = body.child(
                 column()
+                    .w_full()
                     .flex_none()
                     .gap_2()
                     .p_3()
@@ -507,87 +525,131 @@ impl Workspace {
             }
             panel = panel.child(menu);
         }
+        let mut profile_options = profiles;
+        if !profile_options.iter().any(|p| p == "Default") {
+            profile_options.insert(0, "Default".into());
+        }
+        if !profile_options.contains(&profile) {
+            profile_options.push(profile.clone());
+        }
+        let profile_choice = self.choice(
+            cx,
+            "agent-profile",
+            &profile,
+            profile_options,
+            |v, value, _| {
+                v.chat.profile = if value == "Default" {
+                    None
+                } else {
+                    Some(value)
+                };
+            },
+        );
+        let composer_focused = chat.input.read(cx).focused(window);
         panel.child(
             column()
-                .m_3()
+                .flex_none()
                 .p_3()
-                .when(compact, |d| d.m_1().p_1())
+                .when(compact, |d| d.p_2())
                 .gap_2()
-                .rounded(px(t.radius * 1.25))
-                .bg(t.raised)
-                .when(mock, |p| {
-                    p.child(
-                        button(
-                            t,
-                            "agent-config",
-                            if compact {
-                                "Mock · Configure"
-                            } else {
-                                "Mock · Configure a model"
-                            },
-                            true,
-                        )
-                        .on_click(cx.listener(|v, _, _, cx| {
-                            if v.idle() {
-                                v.editor = Some(Editor::new(&v.session, cx));
-                                cx.notify()
-                            }
-                        })),
-                    )
-                })
+                .bg(if t.glass { t.inset } else { t.surface })
+                .border_t_1()
+                .border_color(if composer_focused { t.accent } else { t.line })
                 .child(
-                    div()
-                        .text_xs()
-                        .text_color(t.muted)
-                        .child("@S01E01 · @Issues · @Glossary   /   Ctrl+Enter to send"),
+                    row()
+                        .w_full()
+                        .justify_between()
+                        .gap_2()
+                        .child(
+                            row()
+                                .gap_2()
+                                .child(div().text_xs().text_color(t.muted).child("Profile"))
+                                .child(
+                                    div()
+                                        .w(px(if compact { 96. } else { 124. }))
+                                        .min_w_0()
+                                        .flex_none()
+                                        .child(profile_choice),
+                                ),
+                        )
+                        .when(mock, |r| {
+                            r.child(
+                                row()
+                                    .gap_2()
+                                    .child(div().text_xs().text_color(t.warning).child("Mock"))
+                                    .child(
+                                        tool(t, "agent-config")
+                                            .h(px(28.))
+                                            .px_2()
+                                            .text_xs()
+                                            .child("Configure")
+                                            .on_click(cx.listener(|v, _, _, cx| {
+                                                if v.idle() {
+                                                    v.editor = Some(Editor::new(&v.session, cx));
+                                                    cx.notify()
+                                                }
+                                            })),
+                                    ),
+                            )
+                        }),
                 )
                 .child(chat.input.clone())
                 .child(
                     row()
                         .gap_1()
                         .flex_wrap()
-                        .child(button(t, "mention", "@", true).on_click(cx.listener(
-                            |v, _, _, cx| {
-                                v.chat.mentions = !v.chat.mentions;
-                                cx.notify()
-                            },
-                        )))
+                        .child(
+                            button(t, "mention", "Mention", true)
+                                .h(px(30.))
+                                .px_2()
+                                .text_xs()
+                                .when(chat.mentions, |b| {
+                                    b.bg(t.tint)
+                                        .text_color(t.accent)
+                                        .border_color(t.accent.opacity(0.6))
+                                })
+                                .on_click(cx.listener(|v, _, _, cx| {
+                                    v.chat.mentions = !v.chat.mentions;
+                                    cx.notify()
+                                })),
+                        )
                         .child(
                             button(
                                 t,
                                 "attach",
-                                if chat.attach {
-                                    "✓ Context"
-                                } else {
-                                    "+ Context"
-                                },
+                                if compact { "Context" } else { "Attach context" },
                                 true,
                             )
+                            .h(px(30.))
+                            .px_2()
+                            .text_xs()
+                            .when(chat.attach, |b| {
+                                b.bg(t.tint)
+                                    .text_color(t.accent)
+                                    .border_color(t.accent.opacity(0.6))
+                            })
+                            .tooltip(move |_, cx| {
+                                cx.new(|_| dock::Hint(t, "Attach context".into())).into()
+                            })
                             .on_click(cx.listener(|v, _, _, cx| {
                                 v.chat.attach = !v.chat.attach;
                                 cx.notify()
                             })),
                         )
-                        .child(
-                            button(t, "agent-profile", profile, true).on_click(cx.listener(
-                                move |v, _, _, cx| {
-                                    let i = v
-                                        .chat
-                                        .profile
-                                        .as_ref()
-                                        .and_then(|p| profiles.iter().position(|x| x == p))
-                                        .map_or(0, |i| i + 1);
-                                    v.chat.profile = profiles.get(i).cloned();
-                                    cx.notify()
-                                },
-                            )),
-                        )
                         .child(div().flex_1())
-                        .child(primary(t, "send", "Send", true).on_click(cx.listener(
-                            |v, _, _, cx| {
-                                v.turn(Action::Send(v.chat.input.read(cx).text.clone()), cx)
-                            },
-                        ))),
+                        .child(
+                            primary(t, "send", "Send", true)
+                                .h(px(30.))
+                                .px_3()
+                                .text_xs()
+                                .tooltip(move |_, cx| {
+                                    cx.new(|_| dock::Hint(t, "Ctrl+Enter to send".into()))
+                                        .into()
+                                })
+                                .on_click(cx.listener(|v, _, _, cx| {
+                                    v.turn(Action::Send(v.chat.input.read(cx).text.clone()), cx)
+                                })),
+                        ),
                 ),
         )
     }

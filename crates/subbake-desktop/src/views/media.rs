@@ -123,10 +123,11 @@ impl Workspace {
         let mut panel =
             column()
                 .w(px(460.))
+                .max_w_full()
                 .gap_3()
                 .p_5()
                 .rounded_lg()
-                .bg(t.panel)
+                .bg(t.popover)
                 .text_color(t.text)
                 .border_1()
                 .border_color(t.line)
@@ -203,6 +204,21 @@ impl Workspace {
                 }),
             ));
         }
+        let panel = panel.child(actions);
+        let panel = if self.prefs.motion {
+            panel
+                .with_animation(
+                    "media-dialog-enter",
+                    Animation::new(Duration::from_millis(
+                        (140.0 * self.prefs.pace_factor()).round() as u64,
+                    ))
+                    .with_easing(ease_out_quint()),
+                    |d, delta| d.opacity(delta),
+                )
+                .into_any_element()
+        } else {
+            panel.into_any_element()
+        };
         div()
             .absolute()
             .inset_0()
@@ -211,6 +227,7 @@ impl Workspace {
             .items_center()
             .justify_center()
             .bg(gpui::rgba(0x09070699))
-            .child(panel.child(actions))
+            .p_4()
+            .child(panel)
     }
 }

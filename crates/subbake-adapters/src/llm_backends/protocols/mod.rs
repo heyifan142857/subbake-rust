@@ -28,6 +28,12 @@ pub(super) fn authenticate(
     key: &str,
     request: RequestBuilder,
 ) -> RequestBuilder {
+    if key.is_empty() {
+        return match format {
+            ApiFormat::AnthropicMessages => request.header("anthropic-version", "2023-06-01"),
+            _ => request,
+        };
+    }
     if let Some(header) = &config.auth_header {
         return request.header(
             header,
@@ -149,4 +155,58 @@ pub(super) fn apply_response_contract(
 
 fn estimate(value: &str) -> usize {
     value.chars().count().div_ceil(4).max(1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn headers_for(
+        format: ApiFormat,
+        config: &BackendConfig,
+        key: &str,
+    ) -> reqwest::header::HeaderMap {
+        let request = reqwest::Client::new().post("http://127.0.0.1:1/v1/test");
+        authenticate(format, config, key, request)
+            .build()
+            .expect("request builds")
+            .headers()
+            .clone()
+    }
+
+    #[test]
+    fn empty_key_omits_auth_headers_but_keeps_anthropic_version() {
+        let mut config = BackendConfig::new("custom", "m");
+        config.auth_header = Some("X-Custom-Auth".to_owned());
+        config.auth_prefix = Some("Token ".to_owned());
+
+        let openai = headers_for(ApiFormat::OpenaiChat, &config, "");
+        assert!(!openai.contains_key("authorization"));
+        assert!(!openai.contains_key("x-custom-auth"));
+
+        let gemini = headers_for(ApiFormat::GeminiGenerateContent, &config, "");
+        assert!(!gemini.contains_key("x-goog-api-key"));
+        assert!(!gemini.contains_key("x-custom-auth"));
+
+        let anthropic = headers_for(ApiFormat::AnthropicMessages, &config, "");
+        assert!(!anthropic.contains_key("x-api-key"));
+        assert!(!anthropic.contains_key("x-custom-auth"));
+        assert_eq!(
+            anthropic
+                .get("anthropic-version")
+                .and_then(|v| v.to_str().ok()),
+            Some("2023-06-01")
+        );
+
+        let mut default_config = BackendConfig::new("custom", "m");
+        let plain = headers_for(ApiFormat::OpenaiChat, &default_config, "");
+        assert!(!plain.contains_key("authorization"));
+        default_config.auth_header = Some("X-Custom-Auth".to_owned());
+        default_config.auth_prefix = Some("Token ".to_owned());
+        let with_key = headers_for(ApiFormat::OpenaiChat, &default_config, "secret");
+        assert_eq!(
+            with_key.get("x-custom-auth").and_then(|v| v.to_str().ok()),
+            Some("Token secret")
+        );
+    }
 }

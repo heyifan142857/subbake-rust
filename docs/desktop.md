@@ -48,10 +48,55 @@ If the window fails to open, check terminal diagnostics and the Vulkan driver.
 If the file picker fails, check your desktop portal or pass the file path at
 launch.
 
+## Interface style guardrails
+
+SubBake Studio is a desktop workbench, not a marketing page or a chatbot landing
+screen. Keep changes aligned with these rules (adapted from UIZZE `anti-ui-slop`,
+Hallmark's app-screen rules, and `anti-slop-design`):
+
+- **Product furniture over templates.** The primary objects are timecodes, cue
+  numbers, Original/Translation columns and the queue. Build hierarchy with type
+  weight, spacing, alignment and hairlines, not cards around pages or boxes inside
+  other boxes. Prefer flat setting/switch rows on the panel surface.
+- **Theme tokens only.** Colors come from `Theme` (built-in palettes in
+  `themes.rs`, defaulting to Bake); never add ad-hoc hex hues, purple/blue accents
+  in the default theme, decorative gradients, glows or blurred icon tiles. Extra
+  theme families are opt-in from Settings, and user CSS overrides flow through
+  `Theme`. Use one radius per nesting level (`t.radius` outside, inner radius
+  smaller by the inset), and keep the primary filled button style scarce (one per
+  task view).
+- **Restrained accent and icons.** Accent marks the primary action, active
+  selection and meaningful state, not one colored word inside a title. Icons
+  appear only where they identify an object or action; header titles do not need
+  a leading icon. Tooltips belong on icon-only or unfamiliar controls, not
+  repeated verbatim on labeled buttons.
+- **Plain labels and copy.** Labels, table heads and section headings use sentence
+  case without tracked capitals (`Recent`, `Original`, not `RECENT`, `ORIGINAL`).
+  Avoid middle-dot chains (`A · B · C`) and decorative status dots; separate
+  columns with spacing instead. Avoid generic bot greetings such as
+  "How can I help?" with a sparkle icon; empty states state plainly what belongs
+  there or what domain task is available. Say a hint once, not again in a footer.
+- **Counts and states without badge soup.** Tab counts are plain tabular numerals,
+  not rounded pill badges, and never nest a badge inside another chip. Switch
+  state can pair the switch with plain `On`/`Off` text. Keep live status dots only
+  where they report real task state. Format shortcuts consistently (`Ctrl+P`,
+  `Ctrl+Enter`); put them in tooltips or keycap hints instead of joining labels
+  with a middle dot (`Align · F7`).
+- **Motion is state, brief and interruptible.** Micro-interactions ~110–150 ms,
+  panel slides critically damped around ~200 ms, exits faster than entrances.
+  Mount animations keep stable IDs so typing/filtering never replays them.
+  Respect both `prefs.motion` and the system `reduce_motion` setting; never add
+  row cascades, hover scaling or ambient background motion.
+- **Overlays and finish gate.** Escape dismisses the topmost open menu/dropdown
+  before the surrounding panel. Before finishing UI work, run desktop unit
+  tests, Clippy and the desktop smoke script, and inspect real window screenshots
+  in dark and light bake themes plus a narrow window.
+
 ## Welcome and navigation
 
-The welcome page lists quick actions and recent items. Press Ctrl+P to
-filter episodes by name or number, or to reopen a recent file or folder.
+The welcome page shows **Open file** and **Open folder** buttons above recent
+items, with shortcut hints along its footer. Press Ctrl+P to filter episodes by
+name or number, or to reopen a recent file or folder.
 Ctrl+Shift+P searches commands. Use Up, Down, Enter and Escape to select,
 run or dismiss. Ctrl+, toggles Settings.
 
@@ -67,16 +112,85 @@ Use Up, Down, Enter and Escape to navigate. The workspace switcher
 beside the menu shows the series root, or the parent folder for a single
 file. Use it to open a folder or return to a recent project. Opening one
 file does not scan its parent folder. Both bars span the full window,
-including the Agent panel. The sparkle toggles Agent
-(Ctrl+J). **Settings** opens Appearance. Window corners affect floating windows.
-Buttons and fields always use a 6 px radius. Drag the
-background opacity slider or use the step buttons for 1% adjustments.
-Reducing opacity in Solid switches to Transparent. Disable Animations
-for instant menus and Agent toggling. Frosted asks the compositor for background blur. If unsupported,
-the result depends on compositor transparency support. Maximized windows
-use square outer corners. Appearance and terminal preferences live under
-`[desktop]` in the user TOML file. The last eight paths are stored separately
-in `$XDG_STATE_HOME/subbake/recent.json` (default
+including the Agent panel. The right end of the title bar has quick **Open file**
+and **Settings** buttons, and the document tab strip ends with an **Open file**
+button. The sparkle toggles Agent (Ctrl+J). **Settings** opens Appearance.
+Appearance settings apply immediately and live under `[desktop]` in the user TOML
+file (alongside terminal preferences). **Theme family** offers **Bake** (the
+default original brown-and-amber palette), **Celadon**, **Ink & Seal** and
+**Rosewood**, each with Dark, Light and System variants. **Window material** is
+**Solid**, **Frosted** or **Transparent**: Frosted blurs the desktop behind the
+window via Wayland background-effect/KDE blur protocols (with capability
+probing) or the X11 `_KDE_NET_WM_BLUR_BEHIND_REGION` hint; macOS uses native window
+blur. Stock GPUI 0.3 has no element-level backdrop blur, so popovers, menus and
+dialogs stay opaque and blur strength on Linux comes from your compositor. Where
+window blur is unsupported (or in headless mode), Frosted uses plain alpha
+transparency without blur and Appearance shows a note explaining this.
+
+**Surface opacity** adjusts the background and panel alpha from 0% to 100% with
+no floor, using the full width of the slider track (the step buttons adjust by
+1%). It is also shown under Solid; dragging it there switches material to
+Transparent. Text and popovers always stay opaque. **Control corners** (Subtle 6 px by
+default, Square 0 px, or Rounded 10 px) apply to buttons and fields inside the
+window; **Window corners** (Square, Soft or Round) apply to the outer window,
+which stays square when maximized. Drag the background opacity slider or use
+the step buttons for 1% adjustments. Disable **Motion** under **Interaction**
+for instant menus and panel toggling; **Motion pace** (Quick, Standard, Slow)
+scales spring and transition durations, **Row density** (Compact, Regular,
+Spacious) adjusts list rows and control heights, and **Page width** switches
+settings pages between centered 720 px and wide 960 px columns.
+
+**Typography** controls the interface font, subtitle font, timecode/monospace
+font, interface scale (80% to 130%), and subtitle size (12 to 24 px), with a
+live bilingual preview. Fonts default to `auto` so system fallbacks still cover
+CJK text.
+
+### Custom CSS
+
+**Settings → Custom CSS** lets you override theme tokens from a stylesheet. Use
+**Create template** to write a commented starter file to
+`$XDG_CONFIG_HOME/subbake/theme.css` (existing files are never overwritten),
+**Load** to read an external path, or edit directly in the inline editor and
+press **Apply CSS**. External files are re-checked once per second and applied
+automatically when their modification time changes. Cascade order is external
+file first, then inline CSS (so inline overrides win). **Reload CSS** re-reads
+the external file; **Clear CSS** removes both path and inline CSS. Applying
+inline CSS validates syntax first; if it fails, the previous working CSS stays
+active and the error is shown. Unknown selectors, properties or colors produce
+non-fatal warnings listed below the editor.
+
+GPUI renders native elements rather than a browser DOM, so CSS here is a token
+override language, not arbitrary layout CSS. Supported pieces:
+
+- Color formats: `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa` (alpha last),
+  `rgb()`/`rgba()` (comma or space/slash syntax), `hsl()`/`hsla()`, named
+  colors such as `white`/`transparent`, and `/* comments */`.
+- Custom properties `--name: value` in any block, `var(--name)` and
+  `var(--name, fallback)` references (nested expansion up to depth 16).
+- Palette variables: `--bg`/`--background`, `--surface`, `--panel`, `--raised`,
+  `--line`/`--border`, `--text`/`--foreground`, `--muted`, `--accent`,
+  `--on-accent`, `--tint`/`--selected-bg`, `--danger`/`--error`,
+  `--warning`, `--popover` (aliases listed in the template comments also work).
+- Shape and typography variables: `--radius` (0 to 24 px), `--surface-opacity`
+  (alpha applied to bg/surface/panel, e.g. `88%`), `--font-family` (overrides the
+  interface font preference), `--font-scale` (percentage like `105%` or px like `17px`, clamped to 80–130%,
+  overrides the interface scale preference), `--subtitle-font-family`, `--subtitle-size`
+  (e.g. `17px`, overrides subtitle size preference).
+- Selectors: `:root`, `html`, `body`, `window`, `.app`, `.workspace` accept
+  `background`/`background-color` (sets `--bg`), `color` (sets `--text`),
+  `border-radius`/`radius`, `font-family` and `font-size`. `.primary`,
+  `.button-primary`, `.button.primary` and `button.primary` accept `background`
+  (sets accent) and `color` (sets on-accent text). Token classes `.bg`, `.panel`,
+  `.sidebar`, `.surface`, `.raised`, `.button`, `.line`, `.border`, `.text`,
+  `.muted`, `.accent`, `.tint`, `.selected`, `.danger`, `.warning`, `.popover`
+  and `.menu` set their matching palette field. `background`, `background-color`,
+  `color`, `border-color` and `fill` set that token color, and
+  `border-radius`/`radius` sets the global radius. Variables inside a rule
+  block are collected first, then variables in source order, then selector
+  rules in source order.
+
+The last eight opened paths are stored separately in
+`$XDG_STATE_HOME/subbake/recent.json` (default
 `~/.local/state/subbake/recent.json`). **Clear history** clears those paths.
 Studio does not read or migrate the old `studio.json` file.
 
@@ -85,7 +199,13 @@ Studio does not read or migrate the old `studio.json` file.
 Use the bottom-left button to open a folder or toggle the project tree.
 The right end of the status bar contains Terminal, Translation options and
 Agent. An amber icon means the panel is open, even when it has no keyboard
-focus. Options and Agent share one resizable right dock. Switching between them keeps its width and skips the slide animation. The terminal opens below
+focus. Options and Agent share one resizable right dock. Panels slide on a short,
+critically damped spring; switching between Options and Agent keeps the dock width
+and briefly fades in the new content instead of sliding the dock again. In a narrow
+window the drawer backdrop fades with the drawer. Language, profile and setting
+dropdowns open as floating overlays above the fields (flipping upward near the
+bottom of the window) without pushing form fields down. Escape dismisses an open
+dropdown or menu first, then the surrounding panel. The terminal opens below
 the subtitle editor and can stay open alongside either panel.
 
 Press **Ctrl + grave accent** or click the terminal icon to start a local
@@ -95,7 +215,8 @@ running session, its working directory and scrollback. Drag the upper
 edge to resize. Click inside to focus, use Ctrl+Shift+C to copy the visible
 screen and Ctrl+Shift+V to paste. Ctrl+C interrupts a foreground command.
 The trash button ends only the focused shell. Enter restarts an exited shell.
-The dock follows the Studio theme, including the standard 16 ANSI colors.
+By default the dock follows the Studio theme and its standard 16 ANSI colors
+(Studio's terminal appearance can also opt into the classic `xterm` palette).
 Applications can still set explicit extended palette or RGB colors.
 
 Each terminal tab keeps its own panes and split direction. Use **+** for a
@@ -114,10 +235,25 @@ Drag a divider to resize its neighbors. The orange line marks keyboard focus.
 Closing the last pane removes its tab. Closing the last tab hides the dock.
 Hiding the dock with Ctrl + grave accent keeps every shell alive.
 
-**Settings → Terminal** lists detected shells and lets you select an
-executable. Changes apply on the next launch of a shell. The terminal
-runs with your user permissions and is independent of the Agent sandbox.
-Only run commands you trust. No command is sent on opening a directory.
+**Settings → Terminal** separates live appearance options from new-session
+options. Live options apply immediately to already-running shells: font family,
+size (8 to 36 px), weight, line height percentage, ligatures (off by default),
+cursor shape (Bar, Block, Underline, Hollow), ANSI color palette, minimum APCA
+contrast (Off, 45, 60, 75; explicit RGB and palette-16+ colors are exempt),
+scroll wheel multiplier, alternate-screen wheel scrolling and italic/underline
+rendering.
+
+Session options apply when a new shell starts (existing shells keep their
+process): shell executable (detected shells or an explicit path, resolved via
+`PATH` and checked for execute permission), command-line arguments (parsed
+with quote and backslash handling without wrapping in `sh -c`), startup
+directory mode (project or current file, project root, current file's folder,
+home, or a custom path supporting `~`), extra `KEY=VALUE` environment lines,
+`VIRTUAL_ENV` virtualenv path (injects `VIRTUAL_ENV` and prepends its `bin` to
+`PATH`, before user env overrides), and scrollback line limit. Studio also
+removes `SHLVL` and sets `SHELL`, `TERM` and `TERM_PROGRAM` for spawned shells.
+The terminal runs with your user permissions and is independent of the Agent
+sandbox. Only run commands you trust. No command is sent on opening a directory.
 
 ## Work with subtitles
 
@@ -270,29 +406,45 @@ the configuration fails to load.
 
 ### Set up a provider
 
-1. Select **Providers** and a saved entry or **Add provider**. Choose a preset
-   or **Custom**. Give each saved model a unique name. The first provider in
-   an empty configuration becomes the translation default.
-2. Paste the API key. The eye reveals it on request. New keys are saved with
-   `/usr/bin/secret-tool` in the Linux Secret Service keyring. Install
-   `libsecret-tools` on Ubuntu or `libsecret` on Fedora and unlock your keyring.
-   TOML contains an opaque reference. A failed keyring write stops the save.
-   Replacing a key leaves the previous keyring item intact. Existing inline
-   credentials stay inline until replaced.
-3. Alternatively choose **Advanced → Authentication → Environment variable**.
-   Enter a variable name such as `DEEPSEEK_API_KEY`. Launch Studio from an
-   environment that exports it. Saving this mode removes the inline key or
-   keyring reference from that provider.
-4. **Test & fetch models** requests the model list from the API host without
-   generating text. Pick a model or type an ID. **Test generation** sends a
-   small JSON request and may incur charges. Both actions use the unsaved
-   form. An endpoint override applies only to generation. Use direct service
-   URLs because provider requests do not follow redirects.
-5. Select **Save provider** before changing pages. Choose the translation
-   and review models under **Translation**, along with languages, strategy,
-   concurrency, caching and resume behavior. **Profiles** groups settings for
-   reuse. **Agent** selects a separate decision model. Inherit follows the
-   translation model. Thinking can be disabled for DeepSeek Chat and Messages.
+1. Select **Providers** and a saved entry or **Add provider**. Presets are
+   grouped into **Official** (13), **Aggregator** (6), **Local** (3) and **Other**
+   (3: Mock, Custom OpenAI-compatible, Custom Anthropic-compatible) — 25 presets
+   total. Give each saved model a unique name (letters, digits, `_` and `-`). The
+   first provider in an empty configuration becomes the translation default.
+2. Choose a **Credential mode**: **API key**, **Environment variable** or
+   **No authentication**. For **API key**, paste the key; the eye reveals it on
+   request. New keys are saved with `/usr/bin/secret-tool` in the Linux Secret
+   Service keyring. Install `libsecret-tools` on Ubuntu or `libsecret` on Fedora
+   and unlock your keyring. TOML contains an opaque reference. A failed keyring
+   write stops the save. Replacing a key leaves the previous keyring item intact.
+   Existing inline credentials stay inline until replaced. **Environment
+   variable** reads a variable name such as `DEEPSEEK_API_KEY` from Studio's
+   environment and removes the inline key or keyring reference on save. **No
+   authentication** (`no_auth = true` in the backend TOML) sends no credential
+   headers for local OpenAI- or Anthropic-compatible servers without API keys;
+   if a key or env variable is also configured, the real key is still sent.
+   Saving a backend with `no_auth = false` clears the flag.
+3. **Fetch models** requests the model list from the API host without
+   generating text and without spending tokens. Filter the returned list to
+   hide embedding/rerank/TTS entries, select one or more models, or type custom
+   model IDs. **Add to selected** and **Save selected models** batch-create one
+   backend entry per selected model in a single atomic config write (a shared
+   new API key writes to the keyring only once and is reused by reference). The
+   first entry with the use-for-translation option becomes the translation
+   default. **Test generation** sends a small JSON request and may incur
+   charges. Both checks use the unsaved form. Use direct service URLs because
+   provider requests do not follow redirects.
+4. Select **Save provider** when editing a single saved entry before changing
+   pages. Provider names must be unique within a batch save; editing an
+   existing entry keeps its name read-only, and **Duplicate as new model**
+   saves an additional model with the same connection while reusing the
+   existing keyring reference. Model IDs are free-form text — any model name
+   your endpoint supports can be entered directly.
+5. Choose the translation and review models under **Translation**, along with
+   languages, strategy, concurrency, caching and resume behavior. **Profiles**
+   groups settings for reuse. **Agent** selects a separate decision model.
+   Inherit follows the translation model. Thinking can be disabled for DeepSeek
+   Chat and Messages.
 
 - **Local Models** lists Qwen snapshots and offers installation, verification,
   removal of managed snapshots, device selection and approximate timing.

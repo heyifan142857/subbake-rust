@@ -168,7 +168,7 @@ impl Workspace {
                                         row()
                                             .id(("tree-row", i))
                                             .w_full()
-                                            .h(px(29.))
+                                            .h(px(t.row_h))
                                             .pl(px(14. + entry.depth as f32 * 15.))
                                             .pr_2()
                                             .gap_2()

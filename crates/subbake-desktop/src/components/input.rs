@@ -22,6 +22,8 @@ pub struct Input {
     marked: Option<Range<usize>>,
     layout: Vec<Row>,
     multi: bool,
+    embedded: bool,
+    height_override: Option<f32>,
     masked: bool,
     pub stored_secret: bool,
 }
@@ -77,6 +79,8 @@ impl Input {
             marked: None,
             layout: vec![],
             multi: false,
+            embedded: false,
+            height_override: None,
             masked: false,
             stored_secret: false,
         })
@@ -101,9 +105,21 @@ impl Input {
         self.layout.clear();
         self.marked = None;
     }
+    pub fn multiline(text: String, height: f32, cx: &mut App) -> Entity<Self> {
+        let field = Self::new(text, cx);
+        field.update(cx, |f, _| {
+            f.multi = true;
+            f.embedded = false;
+            f.height_override = Some(height.max(60.));
+        });
+        field
+    }
     pub fn composer(cx: &mut App) -> Entity<Self> {
         let field = Self::new(String::new(), cx);
-        field.update(cx, |f, _| f.multi = true);
+        field.update(cx, |f, _| {
+            f.multi = true;
+            f.embedded = true;
+        });
         field
     }
     pub fn focus_all(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -363,17 +379,24 @@ impl Render for Input {
         let focused = self.focus.is_focused(window);
         div()
             .w_full()
-            .h(px(if self.multi { 106. } else { 36. }))
+            .h(px(self.height_override.unwrap_or(if self.multi {
+                106.
+            } else {
+                36.
+            })))
             .px_2()
             .py_1()
             .overflow_hidden()
             .rounded(px(6.))
             .border_1()
-            .border_color(if focused {
-                rgba(0xd9873aff)
+            .border_color(if self.embedded {
+                gpui::transparent_black()
+            } else if focused {
+                rgba(0xd9873aff).into()
             } else {
-                rgba(0xad907660)
+                rgba(0xad907660).into()
             })
+            .when(self.embedded, |d| d.px_0().py_0())
             .track_focus(&self.focus)
             .cursor(CursorStyle::IBeam)
             .on_key_down(cx.listener(Self::key))

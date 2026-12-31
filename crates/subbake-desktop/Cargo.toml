@@ -26,6 +26,10 @@ subbake-app = { version = "=0.2.0-alpha.2", path = "../subbake-app" }
 futures-lite = "2"
 unicode-segmentation = "1"
 regex = "1"
+raw-window-handle = "0.6"
+x11rb = { version = "0.13", default-features = false }
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 
 serde = { version = "1", features = ["derive"] }
 tempfile.workspace = true

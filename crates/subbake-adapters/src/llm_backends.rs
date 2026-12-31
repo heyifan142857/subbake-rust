@@ -755,14 +755,19 @@ pub fn list_models(
         .iter()
         .filter_map(|item| item["id"].as_str().or_else(|| item["name"].as_str()))
         .map(|s| s.trim_start_matches("models/"))
-        .filter(|s| {
-            !s.is_empty() && s.len() <= 200 && !s.contains(char::is_control) && !s.contains(&key)
-        })
+        .filter(|s| keep_model_id(s, &key))
         .map(str::to_owned)
         .collect();
     models.sort();
     models.dedup();
     Ok(models)
+}
+
+fn keep_model_id(id: &str, key: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 200
+        && !id.contains(char::is_control)
+        && (key.is_empty() || !id.contains(key))
 }
 
 #[cfg(test)]
@@ -1060,6 +1065,16 @@ mod tests {
         )
         .expect("append result");
         assert!(continuation.history[1]["parts"][0]["functionResponse"]["id"].is_null());
+    }
+
+    #[test]
+    fn keep_model_id_handles_empty_and_non_empty_keys() {
+        assert!(super::keep_model_id("m1", ""));
+        assert!(super::keep_model_id("m1", "secret"));
+        assert!(!super::keep_model_id("model-with-secret", "secret"));
+        assert!(!super::keep_model_id("", ""));
+        assert!(!super::keep_model_id("bad\nid", ""));
+        assert!(!super::keep_model_id(&"x".repeat(201), ""));
     }
 
     #[test]

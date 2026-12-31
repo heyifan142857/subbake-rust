@@ -148,7 +148,7 @@ impl Workspace {
         let opened = self.details_opened?;
         let t = self.theme;
 
-        let phase = if self.prefs.motion {
+        let phase = if self.prefs.motion && !cx.reduce_motion() {
             (opened.elapsed().as_secs_f32() / 0.16).min(1.)
         } else {
             1.
@@ -170,7 +170,7 @@ impl Workspace {
             .overflow_y_scroll()
             .p_3()
             .gap_3()
-            .bg(t.panel)
+            .bg(t.popover)
             .text_sm()
             .text_color(t.text)
             .border_1()
@@ -511,6 +511,7 @@ impl Workspace {
         let t = self.theme;
         let p = active.progress.as_ref();
         let animate = self.prefs.motion
+            && !cx.reduce_motion()
             && !active.cancelling
             && p.is_none_or(|e| {
                 matches!(
