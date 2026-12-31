@@ -120,9 +120,43 @@ fn dispatch_event(
                 _ => {}
             }
         }
+        Event::Paste(text) => handle_paste(app, text),
         _ => {}
     }
     Ok(())
+}
+
+fn handle_paste(app: &mut SubBakeTui, text: String) {
+    if app.config_editor.is_some() {
+        return;
+    }
+    let mode = app.interaction_state.input_mode();
+    if matches!(
+        mode,
+        InputMode::AwaitingApproval
+            | InputMode::ChoosingProfile(_)
+            | InputMode::ChoosingConfigProfile(_)
+            | InputMode::ChoosingSession(_)
+            | InputMode::CreatingConfigProfile
+            | InputMode::ConfigEditor
+    ) {
+        return;
+    }
+    let insert = if matches!(mode, InputMode::CreatingProfile) {
+        text
+    } else {
+        crate::file_ref::normalize_dropped_paste(&text, &app.workspace_root()).unwrap_or(text)
+    };
+    app.input.paste(&insert);
+    app.suggestion_index = 0;
+    if !app.interaction_state.is_processing()
+        && !matches!(
+            mode,
+            InputMode::RevisingApproval | InputMode::CreatingProfile
+        )
+    {
+        app.interaction_state.set_input_mode(InputMode::Editing);
+    }
 }
 
 fn event_invalidates_layout(event: &Event) -> bool {
@@ -571,6 +605,11 @@ fn submit_processing_input(app: &mut SubBakeTui, disposition: ProcessingSubmit) 
         app.running = false;
         return;
     }
+    let text = if text.starts_with('/') {
+        text
+    } else {
+        crate::file_ref::resolve_file_mentions(&text, &app.workspace_root())
+    };
     if app
         .input_history
         .last()
@@ -654,6 +693,27 @@ fn handle_enter(app: &mut SubBakeTui, request_tx: &mpsc::Sender<WorkerRequest>) 
     if app.interaction_state.is_processing() {
         return Ok(());
     }
+    if matches!(
+        app.interaction_state.input_mode(),
+        InputMode::Editing | InputMode::RevisingApproval
+    ) && let Some((range, query)) =
+        crate::file_ref::active_mention(app.input.text(), app.input.cursor())
+    {
+        let matches = app.mention_items(&query, 8);
+        let raw_token = &app.input.text()[range.clone()];
+        let exact_only = matches.len() == 1 && matches[0].0 == raw_token;
+        if !matches.is_empty() && !exact_only {
+            let token = matches[app.suggestion_index.min(matches.len() - 1)]
+                .0
+                .clone();
+            let (updated, cursor) =
+                crate::file_ref::replace_mention_token(app.input.text(), range, &token);
+            app.input.set_text_and_cursor(updated, cursor);
+            app.suggestion_index = 0;
+            return Ok(());
+        }
+        return submit_current_input(app, request_tx);
+    }
     let suggestions = app.suggestions();
     let selected_action = if app.input.is_empty() {
         match empty_mode_choice(app.interaction_state.input_mode(), app.suggestion_index) {
@@ -703,6 +763,22 @@ fn handle_enter(app: &mut SubBakeTui, request_tx: &mpsc::Sender<WorkerRequest>) 
     };
 
     let action = selected_action.unwrap_or_else(|| take_input_action(app));
+    submit_dispatched_action(app, request_tx, action)
+}
+
+fn submit_current_input(
+    app: &mut SubBakeTui,
+    request_tx: &mpsc::Sender<WorkerRequest>,
+) -> io::Result<()> {
+    let action = take_input_action(app);
+    submit_dispatched_action(app, request_tx, action)
+}
+
+fn submit_dispatched_action(
+    app: &mut SubBakeTui,
+    request_tx: &mpsc::Sender<WorkerRequest>,
+    action: TuiAction,
+) -> io::Result<()> {
     if let TuiAction::SelectConfigProfile(name) = &action
         && let Some(editor) = app.config_editor.as_mut()
         && editor.is_dirty()
@@ -767,7 +843,8 @@ fn take_input_action(app: &mut SubBakeTui) -> TuiAction {
     } else if creating_profile {
         TuiAction::CreateProfile(trimmed)
     } else {
-        TuiAction::SubmitText(trimmed)
+        let resolved = crate::file_ref::resolve_file_mentions(&trimmed, &app.workspace_root());
+        TuiAction::SubmitText(resolved)
     }
 }
 
@@ -869,6 +946,20 @@ fn toggle_plan(app: &mut SubBakeTui, request_tx: &mpsc::Sender<WorkerRequest>) -
 }
 
 fn complete_input(app: &mut SubBakeTui) {
+    if let Some((range, query)) =
+        crate::file_ref::active_mention(app.input.text(), app.input.cursor())
+    {
+        let matches = app.mention_items(&query, 8);
+        if !matches.is_empty() {
+            let index = app.suggestion_index.min(matches.len() - 1);
+            let token = matches[index].0.clone();
+            let (updated, cursor) =
+                crate::file_ref::replace_mention_token(app.input.text(), range, &token);
+            app.input.set_text_and_cursor(updated, cursor);
+            app.suggestion_index = 0;
+            return;
+        }
+    }
     if app.input.text().starts_with('/') {
         let matches = slash_suggestions(app.input.text());
         if !matches.is_empty() {

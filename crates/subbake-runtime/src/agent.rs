@@ -311,61 +311,6 @@ impl EngineObserver for LiveObserver {
     }
 }
 
-pub fn attach_context(
-    text: &mut String,
-    root: &std::path::Path,
-    series: Option<&subbake_app::workspace::Workspace>,
-    doc: Option<&crate::state::Document>,
-    attach: bool,
-    selected: Option<usize>,
-) {
-    let mentions = text
-        .split_whitespace()
-        .filter_map(|w| w.strip_prefix('@'))
-        .map(|w| w.trim_end_matches([',', '.', ':']).to_owned())
-        .collect::<Vec<_>>();
-    if let Some(series) = series {
-        for ep in &series.snapshot.episodes {
-            if mentions.contains(&ep.id)
-                && let Some(src) = &ep.source
-            {
-                let path = ep.original.as_deref().unwrap_or_else(|| src.path());
-                text.push_str(&format!("\nEpisode {}: {}", ep.id, path.display()));
-                if let Some(output) = &ep.output {
-                    text.push_str(&format!(" (translation: {})", output.display()));
-                }
-            }
-            if mentions.iter().any(|m| m == "Glossary")
-                && Some(&ep.id) == series.snapshot.current.as_ref()
-            {
-                text.push_str(&format!("\nSeason glossary override: .subbake/glossary/season-{}.json. Runtime directory: .subbake/season-{}",ep.season,ep.season));
-            }
-        }
-    }
-    if mentions.iter().any(|m| m == "Issues")
-        && let Some(doc) = doc
-    {
-        for issue in doc.input.quality.issues.iter().take(30) {
-            text.push_str(&format!("\nIssue #{}: {}", issue.segment_id, issue.message));
-        }
-    }
-    if attach && let Some(doc) = doc {
-        let path = &doc.input.document.path;
-        text.push_str(&format!(
-            "\nAttached file: {}",
-            path.strip_prefix(root).unwrap_or(path).display()
-        ));
-        if let Some(i) = selected
-            && let Some(cue) = doc.input.document.segments.get(i)
-        {
-            text.push_str(&format!(
-                "\nSelected cue #{} (content only): {}",
-                cue.id, cue.text
-            ));
-        }
-    }
-}
-
 use subbake_app::workspace::Workspace;
 pub fn snapshot(s: &Workspace) -> String {
     let a = &s.snapshot;

@@ -29,6 +29,7 @@ use ratatui::{Terminal, TerminalOptions, Viewport};
 
 use crate::engine::{ApprovalPrompt, SessionChoice};
 use crate::error::AgentResult;
+use crate::file_ref;
 use crate::input_editor::InputEditor;
 use crate::tui_state::{
     APPROVAL_OPTIONS, ConfigEditorState, EmptyModeChoice, InputMode, InteractionState,
@@ -108,6 +109,8 @@ impl ResizeReflowState {
 // TUI App
 // ---------------------------------------------------------------------------
 
+type MentionCache = std::cell::RefCell<Option<(Instant, Vec<(String, bool)>)>>;
+
 pub struct SubBakeTui {
     terminal_session: TerminalSessionGuard,
     terminal: Terminal<ratatui::backend::CrosstermBackend<io::Stdout>>,
@@ -132,6 +135,7 @@ pub struct SubBakeTui {
     config_editor: Option<ConfigEditorState>,
     approval_prompt: Option<ApprovalPrompt>,
     active_layout: Option<ActiveLayout>,
+    mention_cache: MentionCache,
 }
 
 impl SubBakeTui {
@@ -165,6 +169,7 @@ impl SubBakeTui {
             config_editor: None,
             approval_prompt: None,
             active_layout: None,
+            mention_cache: MentionCache::new(None),
         })
     }
 
@@ -483,7 +488,44 @@ Or just type what you want, e.g. "translate @clip.srt""#
     }
 
     fn suggestions(&self) -> Vec<(String, String)> {
+        if matches!(
+            self.interaction_state.input_mode(),
+            InputMode::Editing | InputMode::RevisingApproval
+        ) && let Some((_, query)) =
+            file_ref::active_mention(self.input.text(), self.input.cursor())
+        {
+            return self
+                .mention_items(&query, 8)
+                .into_iter()
+                .map(|(token, desc)| (token, desc.to_owned()))
+                .collect();
+        }
         suggestions_for(self.input.text(), self.interaction_state.input_mode())
+    }
+
+    pub(crate) fn workspace_root(&self) -> std::path::PathBuf {
+        if self.startup_info.cwd.trim().is_empty() {
+            std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."))
+        } else {
+            std::path::PathBuf::from(&self.startup_info.cwd)
+        }
+    }
+
+    pub(crate) fn mention_items(&self, query: &str, limit: usize) -> Vec<(String, &'static str)> {
+        let fresh = self
+            .mention_cache
+            .borrow()
+            .as_ref()
+            .is_some_and(|(at, _)| at.elapsed() < Duration::from_secs(2));
+        if !fresh {
+            let entries = file_ref::workspace_entries(&self.workspace_root(), 5000);
+            *self.mention_cache.borrow_mut() = Some((Instant::now(), entries));
+        }
+        self.mention_cache
+            .borrow()
+            .as_ref()
+            .map(|(_, entries)| file_ref::mention_matches(entries, query, limit))
+            .unwrap_or_default()
     }
 
     fn navigate_history_up(&mut self) {
@@ -625,7 +667,7 @@ fn inline_viewport_height(terminal_rows: u16) -> u16 {
 const INPUT_HINTS: &[&str] = &[
     "Type a message or /help for commands",
     "Ask SubBake to translate, transcribe, or inspect a file",
-    "Mention a subtitle file to get started",
+    "Type @ to reference a file, or drop one into the terminal",
     "Use /plan to review the next steps before changes",
     "Use /history to revisit earlier requests",
 ];

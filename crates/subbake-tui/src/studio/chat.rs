@@ -1,7 +1,7 @@
 use super::*;
 use std::thread::JoinHandle;
 use subbake_agent::{AgentEngine, CancellationToken, engine::ApprovalReview};
-use subbake_runtime::agent::{Action, Turn, TurnResult, attach_context};
+use subbake_runtime::agent::{Action, Turn, TurnResult};
 struct Running {
     cancel: CancellationToken,
     rx: Receiver<String>,
@@ -65,7 +65,7 @@ impl Chat {
             && self.activity.is_empty()
             && self.review.is_none()
         {
-            "\n  How can I help?\n\n  Press i to write a message.\n  Alt+Enter adds a line.\n\n  @cue      Selected subtitle\n  @Issues   Quality report\n  /history  Recent sessions\n  /new      Start a session".to_owned()
+            "\n  How can I help?\n\n  Press i to write a message.\n  Alt+Enter adds a line.\n\n  @file     Reference a file (or drop one into the terminal)\n  /history  Recent sessions\n  /new      Start a session".to_owned()
         } else {
             format!("{}\n{}", self.history, self.activity)
         };
@@ -202,15 +202,7 @@ impl Studio {
             }
         }
         if let Action::Send(text) = &mut action {
-            let attach = text.split_whitespace().any(|w| w == "@cue");
-            attach_context(
-                text,
-                &root,
-                series,
-                tab.map(|t| &t.doc),
-                attach,
-                tab.map(|t| t.row),
-            )
+            *text = crate::file_ref::resolve_file_mentions(text, &root);
         }
         let cancel = CancellationToken::default();
         let turn = Turn {

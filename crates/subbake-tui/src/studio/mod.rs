@@ -240,7 +240,34 @@ impl Studio {
             if dirty && !self.quitting {
                 match event::read()? {
                     Event::Key(key) if key.kind != KeyEventKind::Release => self.key(key),
-                    Event::Paste(text) if self.prompt.is_some() => self.input.paste(&text),
+                    Event::Paste(text) if self.prompt.is_some() => {
+                        if self.prompt == Some("Agent") {
+                            let base = self
+                                .queue
+                                .series
+                                .as_deref()
+                                .map(|s| s.root.clone())
+                                .or_else(|| {
+                                    self.reader.current().and_then(|t| {
+                                        t.doc
+                                            .input
+                                            .document
+                                            .path
+                                            .parent()
+                                            .map(std::path::PathBuf::from)
+                                    })
+                                })
+                                .unwrap_or_else(|| {
+                                    std::env::current_dir()
+                                        .unwrap_or_else(|_| std::path::PathBuf::from("."))
+                                });
+                            let insert = crate::file_ref::normalize_dropped_paste(&text, &base)
+                                .unwrap_or(text);
+                            self.input.paste(&insert);
+                        } else {
+                            self.input.paste(&text);
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -381,7 +408,7 @@ impl Studio {
                     "i Compose",
                     "PgUp/Dn Scroll",
                     "Esc Close",
-                    "@cue Attach selected cue",
+                    "@file Reference file",
                 ]
             }
         } else if self.queue.visible {
@@ -534,7 +561,7 @@ impl Studio {
         }
     }
 }
-const HELP: &str = "F7 Align · F3 Settings · : Command · F4 Agent · i Compose · @cue @Issues @Glossary @S01E01 · /new /history /resume ID /undo · Y Approve · N Reject\nF6 Episodes · Enter Preview · s Source · F5 Current · a All · S Season · Space Mark · m Marked · p Pause/resume · X Cancel queue · R Retry · + Prioritize\no Open file or folder   [ ] Tabs   w Close   / Find   n Next issue   F5 Translate   d Destination   F2 Edit translation   u Undo   r Redo   x Cancel task   Esc Dismiss input   q Quit";
+const HELP: &str = "F7 Align · F3 Settings · : Command · F4 Agent · i Compose · @file · /new /history /resume ID /undo · Y Approve · N Reject\nF6 Episodes · Enter Preview · s Source · F5 Current · a All · S Season · Space Mark · m Marked · p Pause/resume · X Cancel queue · R Retry · + Prioritize\no Open file or folder   [ ] Tabs   w Close   / Find   n Next issue   F5 Translate   d Destination   F2 Edit translation   u Undo   r Redo   x Cancel task   Esc Dismiss input   q Quit";
 pub(crate) fn ratio(a: &Active) -> f64 {
     a.progress
         .as_ref()

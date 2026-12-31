@@ -1,4 +1,5 @@
 //! Terminal frontends. Terminal ownership stays outside the agent engine.
+mod file_ref;
 mod input_editor;
 pub mod tui;
 mod tui_state;

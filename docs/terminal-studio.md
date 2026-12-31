@@ -47,9 +47,11 @@ single-file translation inside a series directory.
 ## Agent
 
 Press F4, then **i** or Enter to compose. Alt+Enter adds a line. Page Up and
-Page Down scroll history and approval details. Attach the selected cue with
-`@cue`, or reference `@Issues`, `@Glossary` or an episode such as `@S01E03`.
-The panel supports `/new`, `/history`, `/resume ID` and `/undo`. Esc closes
+Page Down scroll history and approval details. Reference a file by typing
+its path, dropping a file into the terminal window (inserts an `@file` token),
+or typing `@` to pick from workspace files. The Agent resolves referenced paths
+and reads them with its file tools. The panel supports `/new`, `/history`,
+`/resume ID` and `/undo`. Esc closes
 the panel without interrupting a turn.
 
 Use uppercase **Y** to approve and **N** to reject. Finish the current write

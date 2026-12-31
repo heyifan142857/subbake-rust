@@ -297,6 +297,10 @@ sbake resume SESSION_ID
 
 Important interactive controls include:
 
+- type `@` and pick from the suggestion list (Tab or Enter completes the token)
+  to reference a workspace file, or drag files from your file manager into the
+  terminal window to insert `@file` tokens; the submitted prompt uses the resolved
+  file paths and the Agent reads them with its file tools;
 - `/profile` and `/model` for backend/profile selection;
 - `/sessions` and `/history` for persisted session navigation;
 - `/plan` or Shift+Tab to toggle plan mode;

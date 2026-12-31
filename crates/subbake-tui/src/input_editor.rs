@@ -20,7 +20,6 @@ impl InputEditor {
     pub(crate) fn text(&self) -> &str {
         &self.text
     }
-    #[cfg(test)]
     pub(crate) fn cursor(&self) -> usize {
         self.cursor
     }
@@ -41,6 +40,13 @@ impl InputEditor {
     pub(crate) fn set_text(&mut self, text: String) {
         self.text = text;
         self.cursor = self.text.len();
+        self.preferred_column = None;
+        self.scroll = 0;
+    }
+
+    pub(crate) fn set_text_and_cursor(&mut self, text: String, cursor: usize) {
+        self.text = text;
+        self.cursor = cursor.min(self.text.len());
         self.preferred_column = None;
         self.scroll = 0;
     }
