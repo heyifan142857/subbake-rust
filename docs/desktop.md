@@ -385,8 +385,17 @@ Season jobs share the runtime glossary and translation memory. A local
 
 ## Agent
 
-Ctrl+J opens or hides the Agent. Select a profile in the composer. **Context**
-attaches the current file path and selected cue when sending. The Agent uses
+Ctrl+J opens or hides the Agent. Select a profile in the composer. Drag files
+from the OS file manager or from the left **Files** list into the Agent panel
+(or use **File** in the composer) to attach them as chips above the input;
+remove a chip with its `x` button. The composer passes the attached file or
+directory paths to the model explicitly and the Agent reads them with its file
+tools. Dropping onto the Agent attaches instead of opening the file.
+Assistant replies render Markdown and appear as they stream; adjacent tool calls
+are paired with their results into collapsible process groups between replies.
+Completed turns fold their process under a status row by default, while running,
+failed or stopped turns keep it visible. The transcript follows the tail only when
+pinned to the bottom and offers **Jump to latest** when scrolled up. The Agent uses
 the folder or single file's parent as its project root. History and undo use
 the same session store and file checks as the terminal. Mutations go through
 plan mode. Review patch lines and action summaries before approving. Pause
@@ -514,9 +523,9 @@ menu or run `sbake-gui`. Settings → About shows the installed version.
   errors and warnings and compares repeated lines across episodes. Select
   a file to return to its preview. Untranscribed media is skipped.
 
-- In the Agent composer, Enter adds a line and Ctrl+Enter sends. Use **@**
-  to insert an episode ID, Glossary or Issues. Episode mentions attach paths.
-  Issues includes up to 30 current source diagnostics. Click a reference
+- In the Agent composer, Enter adds a line and Ctrl+Enter sends. Drag files
+  from the OS or the Files list into the panel, or click **File**, to attach
+  files explicitly. Click a reference in an assistant reply
   such as `S01E03 #12` to select row 12. Patch approvals show up to 100
   changed cues per update patch when the segment count is stable. Inspect
   the full patch for insertions, deletions and timing changes.

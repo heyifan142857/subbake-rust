@@ -1,3 +1,4 @@
+use super::agent::FileDrag;
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 use subbake_app::workspace::{EpisodeSource, Workspace as Series};
@@ -173,6 +174,14 @@ impl Workspace {
                                         Some((_, EpisodeSource::Subtitle(_))) => "cc",
                                         _ => "file",
                                     };
+                                    let drag_path = if path.is_absolute() {
+                                        path.clone()
+                                    } else {
+                                        v.series
+                                            .as_ref()
+                                            .map(|s| s.root.join(&path))
+                                            .unwrap_or_else(|| path.clone())
+                                    };
                                     Some(
                                         row()
                                             .id(("tree-row", i))
@@ -184,6 +193,13 @@ impl Workspace {
                                             .cursor_pointer()
                                             .when(selected, |r| r.bg(t.tint).text_color(t.accent))
                                             .hover(|r| r.bg(t.raised))
+                                            .on_drag(
+                                                FileDrag {
+                                                    path: drag_path,
+                                                    theme: t,
+                                                },
+                                                |d, _, _, cx| cx.new(|_| d.clone()),
+                                            )
                                             .child(
                                                 icon(
                                                     symbol,

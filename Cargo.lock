@@ -5975,6 +5975,7 @@ dependencies = [
  "serde_json",
  "subbake-agent",
  "subbake-app",
+ "subbake-core",
  "tempfile",
 ]
 
