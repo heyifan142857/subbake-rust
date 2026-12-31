@@ -201,6 +201,14 @@ impl Workspace {
         self.media.is_none() && !self.picking && self.active.is_none() && self.chat.cancel.is_none()
     }
 
+    pub(super) fn zh(&self) -> bool {
+        self.prefs.language == "zh"
+    }
+
+    pub(super) fn tr(&self, en: &'static str, zh_cn: &'static str) -> &'static str {
+        crate::locale::pick(self.zh(), en, zh_cn)
+    }
+
     fn run(&mut self, command: Command, cx: &mut Context<Self>) {
         if !self.idle() {
             return;
@@ -527,7 +535,7 @@ impl Workspace {
                 return bar;
             }
             return bar.justify_between().child(
-                button(t, "cancel", "Cancel", !active.cancelling)
+                button(t, "cancel", self.tr("Cancel", "取消"), !active.cancelling)
                     .h(px(26.))
                     .text_xs()
                     .on_click(cx.listener(|view, _, _, cx| {
@@ -555,10 +563,14 @@ impl Workspace {
                         .max_h(px(26.))
                         .id("overwrite-path")
                         .overflow_y_scroll()
-                        .child(format!("Replace existing file {}?", path.display())),
+                        .child(if self.zh() {
+                            format!("替换已存在的文件 {}？", path.display())
+                        } else {
+                            format!("Replace existing file {}?", path.display())
+                        }),
                 )
                 .child(
-                    button(t, "decline", "Cancel", true)
+                    button(t, "decline", self.tr("Cancel", "取消"), true)
                         .h(px(26.))
                         .text_xs()
                         .on_click(cx.listener(|view, _, _, cx| {
@@ -567,7 +579,7 @@ impl Workspace {
                         })),
                 )
                 .child(
-                    button(t, "confirm", "Replace", true)
+                    button(t, "confirm", self.tr("Replace", "替换"), true)
                         .h(px(26.))
                         .text_xs()
                         .text_color(t.danger)
@@ -594,7 +606,7 @@ impl Workspace {
                 (t.muted, display.display().to_string())
             }
         } else {
-            (t.muted, "Ready".into())
+            (t.muted, self.tr("Ready", "就绪").into())
         };
         let has_notice = s.error.is_some() || s.config_error.is_some() || s.message.is_some();
         bar = bar
@@ -617,10 +629,15 @@ impl Workspace {
             .and_then(|r| r.outcome.output_path.clone())
         {
             bar = bar.child(
-                button(t, "reveal", "Show in folder", true)
-                    .h(px(26.))
-                    .text_xs()
-                    .on_click(move |_, _, cx| cx.reveal_path(&path)),
+                button(
+                    t,
+                    "reveal",
+                    self.tr("Show in folder", "在文件夹中显示"),
+                    true,
+                )
+                .h(px(26.))
+                .text_xs()
+                .on_click(move |_, _, cx| cx.reveal_path(&path)),
             );
         }
         bar
@@ -776,6 +793,8 @@ impl Render for Workspace {
                     }),
             )
             .when(!editing, |bar| {
+                let open_tip = self.tr("Open file (Ctrl+O)", "打开文件 (Ctrl+O)");
+                let settings_tip = self.tr("Settings (Ctrl+,)", "设置 (Ctrl+,)");
                 bar.child(
                     tool(t, "title-open-file")
                         .size(px(28.))
@@ -783,10 +802,7 @@ impl Render for Workspace {
                         .justify_center()
                         .when(!self.idle(), |d| d.opacity(0.45))
                         .child(icon("folder", t.muted).size(px(16.)))
-                        .tooltip(move |_, cx| {
-                            cx.new(|_| dock::Hint(t, "Open file (Ctrl+O)".into()))
-                                .into()
-                        })
+                        .tooltip(move |_, cx| cx.new(|_| dock::Hint(t, open_tip.into())).into())
                         .on_click(cx.listener(|v, _, _, cx| {
                             if v.idle() {
                                 v.pick(false, cx);
@@ -799,9 +815,7 @@ impl Render for Workspace {
                         .px_0()
                         .justify_center()
                         .child(icon("gear", t.muted).size(px(16.)))
-                        .tooltip(move |_, cx| {
-                            cx.new(|_| dock::Hint(t, "Settings (Ctrl+,)".into())).into()
-                        })
+                        .tooltip(move |_, cx| cx.new(|_| dock::Hint(t, settings_tip.into())).into())
                         .on_click(cx.listener(|v, _, w, cx| v.settings(w, cx))),
                 )
             })
@@ -811,7 +825,7 @@ impl Render for Workspace {
                         .h(px(28.))
                         .text_xs()
                         .child(icon("collapse", t.muted))
-                        .child("Back to workspace")
+                        .child(self.tr("Back to workspace", "返回工作区"))
                         .on_click(cx.listener(|v, _, w, cx| v.settings(w, cx))),
                 )
             })
@@ -1144,7 +1158,10 @@ impl Render for Workspace {
                 if let [path] = drop.paths() {
                     view.run(Command::Open(path.clone()), cx);
                 } else {
-                    view.session.error = Some("Drop one subtitle file at a time".into());
+                    view.session.error = Some(
+                        view.tr("Drop one subtitle file at a time", "每次请拖入一个字幕文件")
+                            .into(),
+                    );
                     cx.notify();
                 }
             }))

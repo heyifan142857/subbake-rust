@@ -427,6 +427,7 @@ fn save_desktop_at<T: serde::Serialize>(path: &Path, settings: &T) -> AppResult<
         "terminal_env",
         "terminal_detect_venv",
         "terminal_scrollback_lines",
+        "language",
     ] {
         let value = match table.get(name) {
             Some(toml::Value::Boolean(b)) => Some(ConfigScalar::Boolean(*b)),
@@ -548,13 +549,14 @@ fn desktop_updates_preserve_provider_settings_and_comments() -> AppResult<()> {
     )?;
     save_desktop_at(
         &path,
-        &serde_json::json!({"opacity":91,"dark":true,"recent":["private"],"font_scale":110,"pace":"quick","terminal_font_size":15,"theme":"celadon","custom_css":":root { --accent: #123456; }"}),
+        &serde_json::json!({"opacity":91,"dark":true,"recent":["private"],"font_scale":110,"pace":"quick","terminal_font_size":15,"theme":"celadon","custom_css":":root { --accent: #123456; }","language":"zh"}),
     )?;
     let text = std::fs::read_to_string(&path)?;
     assert!(text.contains("# custom") && !text.contains("private"));
     let file = load(&path)?;
     assert_eq!(file.backends["test"].model.as_deref(), Some("demo"));
     let desktop = file.desktop.expect("desktop");
+    assert_eq!(desktop["language"].as_str(), Some("zh"));
     assert!(!desktop.contains_key("shell"));
     assert_eq!(desktop["opacity"].as_integer(), Some(91));
     assert_eq!(desktop["font_scale"].as_integer(), Some(110));

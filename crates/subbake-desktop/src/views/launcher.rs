@@ -45,12 +45,32 @@ pub(super) struct Palette {
     index: usize,
     _subscription: gpui::Subscription,
 }
-fn start_actions() -> [Item; 4] {
+fn start_actions(zh: bool) -> [Item; 4] {
     [
-        Item::new("Open file", "Ctrl O", "file", Action::File),
-        Item::new("Open folder", "Ctrl Shift O", "folder", Action::Folder),
-        Item::new("Command palette", "Ctrl Shift P", "opts", Action::Commands),
-        Item::new("Settings", "Ctrl ,", "gear", Action::Settings),
+        Item::new(
+            crate::locale::pick(zh, "Open file", "打开文件"),
+            "Ctrl O",
+            "file",
+            Action::File,
+        ),
+        Item::new(
+            crate::locale::pick(zh, "Open folder", "打开文件夹"),
+            "Ctrl Shift O",
+            "folder",
+            Action::Folder,
+        ),
+        Item::new(
+            crate::locale::pick(zh, "Command palette", "命令面板"),
+            "Ctrl Shift P",
+            "opts",
+            Action::Commands,
+        ),
+        Item::new(
+            crate::locale::pick(zh, "Settings", "设置"),
+            "Ctrl ,",
+            "gear",
+            Action::Settings,
+        ),
     ]
 }
 impl Workspace {
@@ -114,7 +134,7 @@ impl Workspace {
         let mut result = vec![];
         if self.editor.is_some() {
             result.push(Item::new(
-                "Back to workspace",
+                self.tr("Back to workspace", "返回工作区"),
                 "Ctrl ,",
                 "arrow",
                 Action::Settings,
@@ -139,54 +159,84 @@ impl Workspace {
                     }
                     result.push(Item::new(
                         path.display().to_string(),
-                        "Recent",
+                        self.tr("Recent", "最近"),
                         "file",
                         Action::Recent(path.clone()),
                     ));
                 }
-                result.extend(start_actions().into_iter().take(2));
+                result.extend(start_actions(self.zh()).into_iter().take(2));
             }
         } else {
             if self.idle() {
                 result.extend(
-                    start_actions()
+                    start_actions(self.zh())
                         .into_iter()
                         .filter(|e| !matches!(e.action, Action::Commands)),
                 );
             }
-            result.push(Item::new("Quick open", "Ctrl P", "file", Action::Quick));
+            result.push(Item::new(
+                self.tr("Quick open", "快速打开"),
+                "Ctrl P",
+                "file",
+                Action::Quick,
+            ));
             if self.session.document.is_some() && self.memory.is_none() && self.report.is_none() {
                 result.push(Item::new(
-                    "Find in subtitles",
+                    self.tr("Find in subtitles", "在字幕中查找"),
                     "Ctrl F",
                     "search",
                     Action::Find(false),
                 ));
                 result.push(Item::new(
-                    "Go to subtitle",
+                    self.tr("Go to subtitle", "跳转到字幕"),
                     "Ctrl G",
                     "cc",
                     Action::Find(true),
                 ));
             }
             result.push(Item::new(
-                "Toggle terminal",
+                self.tr("Toggle terminal", "开关终端"),
                 "Ctrl `",
                 "terminal",
                 Action::Terminal,
             ));
-            result.push(Item::new("Toggle Agent", "Ctrl J", "star", Action::Agent));
+            result.push(Item::new(
+                self.tr("Toggle Agent", "开关 Agent"),
+                "Ctrl J",
+                "star",
+                Action::Agent,
+            ));
             if self.series.is_some() {
-                result.push(Item::new("Workspace files", "", "folder", Action::Files));
-                result.push(Item::new("Toggle sidebar", "Ctrl B", "cc", Action::Browser));
-                result.push(Item::new("Translation queue", "", "hist", Action::Queue));
+                result.push(Item::new(
+                    self.tr("Workspace files", "工作区文件"),
+                    "",
+                    "folder",
+                    Action::Files,
+                ));
+                result.push(Item::new(
+                    self.tr("Toggle sidebar", "开关侧栏"),
+                    "Ctrl B",
+                    "cc",
+                    Action::Browser,
+                ));
+                result.push(Item::new(
+                    self.tr("Translation queue", "翻译队列"),
+                    "",
+                    "hist",
+                    Action::Queue,
+                ));
                 if self.idle() {
-                    result.push(Item::new("Season QA", "", "check", Action::Quality));
+                    result.push(Item::new(
+                        self.tr("Season QA", "整季质检"),
+                        "",
+                        "check",
+                        Action::Quality,
+                    ));
                 }
             }
             if self.session.document.is_some() || self.series.is_some() {
                 result.push(Item::new(
-                    "Translation options",
+                    self.tr("Translation options", "翻译选项"),
                     "",
                     "opts",
                     Action::Options,
@@ -315,7 +365,12 @@ impl Workspace {
             )
             .child(p.input.clone());
         if items.is_empty() {
-            panel = panel.child(div().p_3().text_color(t.muted).child("No matches"))
+            panel = panel.child(
+                div()
+                    .p_3()
+                    .text_color(t.muted)
+                    .child(self.tr("No matches", "无匹配项")),
+            )
         }
         for (j, item) in items.into_iter().enumerate().skip(offset).take(8) {
             panel = panel.child(self.action_row(item, j, i == j, cx));
@@ -398,13 +453,17 @@ impl Workspace {
                         ),
                     )
                     .child(
-                        button(t, "welcome-open-folder", "Open folder", self.idle()).on_click(
-                            cx.listener(|v, _, w, cx| {
-                                if v.idle() {
-                                    v.invoke(&Action::Folder, w, cx)
-                                }
-                            }),
-                        ),
+                        button(
+                            t,
+                            "welcome-open-folder",
+                            self.tr("Open folder", "打开文件夹"),
+                            self.idle(),
+                        )
+                        .on_click(cx.listener(|v, _, w, cx| {
+                            if v.idle() {
+                                v.invoke(&Action::Folder, w, cx)
+                            }
+                        })),
                     ),
             )
             .child(
@@ -415,17 +474,15 @@ impl Workspace {
                     .text_sm()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(t.muted)
-                    .child("Recent"),
+                    .child(self.tr("Recent", "最近打开")),
             );
         if self.prefs.recent.is_empty() {
-            content = content.child(
-                div()
-                    .px_2()
-                    .py_2()
-                    .text_sm()
-                    .text_color(t.muted)
-                    .child("Files and folders you open will appear here."),
-            );
+            content = content.child(div().px_2().py_2().text_sm().text_color(t.muted).child(
+                self.tr(
+                    "Files and folders you open will appear here.",
+                    "打开过的文件和文件夹会显示在这里。",
+                ),
+            ));
         }
         for (i, path) in self.prefs.recent.iter().take(4).enumerate() {
             let name = path
@@ -465,8 +522,16 @@ impl Workspace {
                 .gap_6()
                 .text_xs()
                 .text_color(t.muted)
-                .child("Ctrl+P  Quick open")
-                .child("Ctrl+Shift+P  Commands"),
+                .child(if self.zh() {
+                    "Ctrl+P  快速打开"
+                } else {
+                    "Ctrl+P  Quick open"
+                })
+                .child(if self.zh() {
+                    "Ctrl+Shift+P  命令"
+                } else {
+                    "Ctrl+Shift+P  Commands"
+                }),
         );
         column()
             .flex_1()
@@ -491,7 +556,7 @@ impl Workspace {
             let mut recent = Vec::new();
             if self.idle() && self.editor.is_none() {
                 recent.push(Item::new(
-                    "Open workspace…",
+                    self.tr("Open workspace…", "打开工作区…"),
                     "Ctrl Shift O",
                     "folder",
                     Action::Folder,
@@ -505,7 +570,7 @@ impl Workspace {
                         .map(|path| {
                             Item::new(
                                 path.display().to_string(),
-                                "Recent",
+                                self.tr("Recent", "最近"),
                                 "hist",
                                 Action::Recent(path.clone()),
                             )
@@ -517,7 +582,12 @@ impl Workspace {
         items.sort_by_key(|i| matches!(i.action, Action::Settings));
         items.insert(
             0,
-            Item::new("Command palette", "Ctrl Shift P", "opts", Action::Commands),
+            Item::new(
+                self.tr("Command palette", "命令面板"),
+                "Ctrl Shift P",
+                "opts",
+                Action::Commands,
+            ),
         );
         items
     }
@@ -567,7 +637,7 @@ impl Workspace {
                     .into_owned()
             })
             .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "Open workspace".into());
+            .unwrap_or_else(|| self.tr("Open workspace", "打开工作区").into());
         let switch = self.idle() && self.editor.is_none();
         row()
             .gap_1()
@@ -638,7 +708,7 @@ impl Workspace {
                     div()
                         .p_2()
                         .text_color(t.muted)
-                        .child("No actions available"),
+                        .child(self.tr("No actions available", "没有可用操作")),
                 )
             })
             .children(items.into_iter().enumerate().map(|(i, item)| {

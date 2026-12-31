@@ -67,6 +67,7 @@ pub struct Preferences {
     pub terminal_env: String,
     pub terminal_detect_venv: bool,
     pub terminal_scrollback_lines: i64,
+    pub language: String,
     #[serde(skip)]
     pub recent: Vec<PathBuf>,
 }
@@ -109,6 +110,7 @@ impl Default for Preferences {
             terminal_env: String::new(),
             terminal_detect_venv: false,
             terminal_scrollback_lines: 3000,
+            language: "en".into(),
             recent: vec![],
         }
     }
@@ -158,6 +160,7 @@ impl Preferences {
                 "bar",
             ),
             (&mut self.terminal_palette, &["bake", "xterm"][..], "bake"),
+            (&mut self.language, &["en", "zh"][..], "en"),
             (
                 &mut self.terminal_working_directory,
                 &[
@@ -318,5 +321,20 @@ fn extended_preferences_round_trip_and_clamp() -> serde_json::Result<()> {
     assert_eq!(saved.pace, "quick");
     assert_eq!(saved.terminal_shell_args, "--login");
     assert_eq!(Preferences::default().opacity, 86);
+    Ok(())
+}
+
+#[test]
+fn language_defaults_round_trips_and_normalizes() -> serde_json::Result<()> {
+    let mut p: Preferences = serde_json::from_str("{}")?;
+    assert_eq!(p.language, "en");
+    p.language = "zh".into();
+    p.normalize();
+    let saved: Preferences = serde_json::from_slice(&serde_json::to_vec(&p)?)?;
+    assert_eq!(saved.language, "zh");
+    let mut other = p.clone();
+    other.language = "fr".into();
+    other.normalize();
+    assert_eq!(other.language, "en");
     Ok(())
 }

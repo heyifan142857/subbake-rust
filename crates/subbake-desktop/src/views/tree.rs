@@ -2,6 +2,15 @@ use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 use subbake_app::workspace::{EpisodeSource, Workspace as Series};
 
+fn tab_label_text(label: &str, zh: bool) -> &'static str {
+    match label {
+        "Files" => crate::locale::pick(zh, "Files", "文件"),
+        "Episodes" => crate::locale::pick(zh, "Episodes", "剧集"),
+        "Queue" => crate::locale::pick(zh, "Queue", "队列"),
+        _ => crate::locale::pick(zh, "Files", "文件"),
+    }
+}
+
 #[derive(Default)]
 struct Folder {
     dirs: BTreeMap<PathBuf, Folder>,
@@ -104,7 +113,7 @@ impl Workspace {
                                 .h(px(25.))
                                 .text_color(t.muted)
                                 .when(i == selected, |r| r.bg(t.tint).text_color(t.accent))
-                                .child(label)
+                                .child(tab_label_text(label, self.zh()))
                                 .on_click(cx.listener(move |v, _, _, cx| {
                                     v.files_view = i == 0;
                                     v.queue_view = i == 2;
@@ -140,7 +149,7 @@ impl Workspace {
                             .px_3()
                             .text_xs()
                             .text_color(t.muted)
-                            .child("No supported files"),
+                            .child(self.tr("No supported files", "没有支持的文件")),
                     )
                 })
                 .child(

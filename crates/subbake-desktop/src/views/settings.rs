@@ -22,6 +22,15 @@ const TABS: [(Page, &str); 4] = [
 ];
 pub(in crate::views) mod layout;
 mod providers;
+fn tab_label(zh: bool, page: Page) -> &'static str {
+    match page {
+        Page::Backends => crate::locale::pick(zh, "Providers", "服务商"),
+        Page::Profiles => crate::locale::pick(zh, "Profiles", "配置方案"),
+        Page::Preferences => crate::locale::pick(zh, "Translation", "翻译"),
+        Page::Agent => "Agent",
+    }
+}
+
 const NEW: &str = "+ Add new";
 const DEFAULTS: &str = "Global defaults";
 const INHERIT: &str = "Inherit";
@@ -339,11 +348,11 @@ impl Workspace {
             .overflow_y_scroll()
             .px_3()
             .pb_4()
-            .child(section("Interface"))
+            .child(section(self.tr("Interface", "界面")))
             .child(
                 entry(
                     "appearance",
-                    "Appearance",
+                    self.tr("Appearance", "外观"),
                     "opts",
                     editor.appearance && editor.appearance_page == 0,
                     true,
@@ -363,7 +372,7 @@ impl Workspace {
             .child(
                 entry(
                     "typography",
-                    "Typography",
+                    self.tr("Typography", "字体"),
                     "cc",
                     editor.appearance && editor.appearance_page == 1,
                     true,
@@ -383,7 +392,7 @@ impl Workspace {
             .child(
                 entry(
                     "interaction",
-                    "Interaction",
+                    self.tr("Interaction", "交互"),
                     "gear",
                     editor.appearance && editor.appearance_page == 2,
                     true,
@@ -403,7 +412,7 @@ impl Workspace {
             .child(
                 entry(
                     "custom-css",
-                    "Custom CSS",
+                    self.tr("Custom CSS", "自定义 CSS"),
                     "file",
                     editor.appearance && editor.appearance_page == 3,
                     true,
@@ -420,15 +429,18 @@ impl Workspace {
                     }
                 })),
             )
-            .child(section("Models"))
-            .children(TABS.map(|(page, label)| {
+            .child(section(self.tr("Models", "模型")))
+            .children(TABS.map(|(page, _label)| {
                 let active = !editor.terminal
                     && !editor.appearance
                     && !editor.about
                     && !self.local.page
                     && page == editor.page;
+                let label = tab_label(self.zh(), page);
                 entry(
-                    label,
+                    TABS.iter()
+                        .find(|(p, _)| *p == page)
+                        .map_or("tab", |(_, l)| l),
                     label,
                     match page {
                         Page::Backends => "server",
@@ -459,7 +471,7 @@ impl Workspace {
             .child(
                 entry(
                     "local-models",
-                    "Local Models",
+                    self.tr("Local Models", "本地模型"),
                     "folder",
                     self.local.page,
                     idle,
@@ -479,11 +491,11 @@ impl Workspace {
                     }
                 })),
             )
-            .child(section("Application"))
+            .child(section(self.tr("Application", "应用")))
             .child(
                 entry(
                     "shell-settings",
-                    "Terminal",
+                    self.tr("Terminal", "终端"),
                     "terminal",
                     editor.terminal,
                     true,
@@ -532,15 +544,18 @@ impl Workspace {
                         div()
                             .text_lg()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child("Settings"),
+                            .child(self.tr("Settings", "设置")),
                     ),
             )
             .child(nav_list);
         if editor.terminal {
             return panel.child(nav).child(sl::page_frame(
                 t,
-                "Terminal",
-                "Terminal text and colors apply immediately; shell and environment settings apply to new tabs.",
+                self.tr("Terminal", "终端"),
+                self.tr(
+                    "Terminal text and colors apply immediately; shell and environment settings apply to new tabs.",
+                    "终端文字与颜色立即生效；Shell 与环境变量设置对新标签页生效。",
+                ),
                 "shell-scroll",
                 self.shell_settings(cx),
                 max_w,
@@ -584,23 +599,29 @@ impl Workspace {
                         .text_color(t.muted)
                         .child(concat!("Version ", env!("CARGO_PKG_VERSION"))),
                 )
-                .child(
-                    div()
-                        .mt_2()
-                        .text_color(t.muted)
-                        .child("Subtitle translation and local speech recognition"),
-                )
+                .child(div().mt_2().text_color(t.muted).child(self.tr(
+                    "Subtitle translation and local speech recognition",
+                    "字幕翻译与本地语音识别",
+                )))
                 .child(div().text_xs().text_color(t.muted).child("GPL-3.0-only"))
                 .child(
-                    button(t, "repo", "Project on GitHub", true)
-                        .h(px(32.))
-                        .text_sm()
-                        .on_click(|_, _, cx| cx.open_url(env!("CARGO_PKG_REPOSITORY"))),
+                    button(
+                        t,
+                        "repo",
+                        self.tr("Project on GitHub", "GitHub 项目主页"),
+                        true,
+                    )
+                    .h(px(32.))
+                    .text_sm()
+                    .on_click(|_, _, cx| cx.open_url(env!("CARGO_PKG_REPOSITORY"))),
                 );
             return panel.child(nav).child(sl::page_frame(
                 t,
-                "About",
-                "Native subtitle translation workbench.",
+                self.tr("About", "关于"),
+                self.tr(
+                    "Native subtitle translation workbench.",
+                    "原生字幕翻译工作台。",
+                ),
                 "about-scroll",
                 about_body,
                 max_w,
@@ -625,19 +646,23 @@ impl Workspace {
                 .flex()
                 .flex_col()
                 .gap_3()
-                .child("Settings could not be loaded.")
+                .child(self.tr("Settings could not be loaded.", "无法加载设置。"))
                 .child(
-                    button(t, "reload", "Reload settings", idle).on_click(cx.listener(
-                        |v, _, _, cx| {
-                            v.editor = None;
-                            v.run(Command::Load, cx);
-                        },
-                    )),
+                    button(
+                        t,
+                        "reload",
+                        self.tr("Reload settings", "重新加载设置"),
+                        idle,
+                    )
+                    .on_click(cx.listener(|v, _, _, cx| {
+                        v.editor = None;
+                        v.run(Command::Load, cx);
+                    })),
                 );
             return panel.child(nav).child(sl::page_frame(
                 t,
-                "Settings",
-                "Workspace configuration.",
+                self.tr("Settings", "设置"),
+                self.tr("Workspace configuration.", "工作区配置。"),
                 "settings-error-scroll",
                 body,
                 max_w,
@@ -658,30 +683,35 @@ impl Workspace {
             );
         }
         let hint = match editor.page {
-            Page::Backends => "Configure model providers.",
-            Page::Profiles => "Save a combination of models for a workspace or the CLI.",
-            Page::Preferences => {
-                "Choose a saved model for each role. Profiles can override global defaults."
-            }
-            Page::Agent => {
-                "Choose the assistant model. Inherit uses the translation model. Thinking controls DeepSeek Chat and Messages."
-            }
+            Page::Backends => self.tr("Configure model providers.", "配置模型服务商。"),
+            Page::Profiles => self.tr(
+                "Save a combination of models for a workspace or the CLI.",
+                "保存一组可在工作区或 CLI 中复用的模型组合。",
+            ),
+            Page::Preferences => self.tr(
+                "Choose a saved model for each role. Profiles can override global defaults.",
+                "为每个角色选择已保存的模型，配置方案可覆盖全局默认值。",
+            ),
+            Page::Agent => self.tr(
+                "Choose the assistant model. Inherit uses the translation model. Thinking controls DeepSeek Chat and Messages.",
+                "选择助手模型。“继承”表示使用翻译模型。思考模式控制 DeepSeek Chat 与 Messages 推理。",
+            ),
         };
-        let title = TABS
-            .iter()
-            .find(|(p, _)| *p == editor.page)
-            .map_or("Settings", |(_, l)| *l);
+        let title = tab_label(self.zh(), editor.page);
         let mut rows = Vec::new();
         if editor.page != Page::Agent {
             let entry_title = if editor.page == Page::Backends {
-                "Provider"
+                self.tr("Provider", "服务商")
             } else {
-                "Profile"
+                self.tr("Profile", "配置方案")
             };
             rows.push(sl::row_shell(
                 t,
                 entry_title,
-                Some("Choose which configuration to edit."),
+                Some(self.tr(
+                    "Choose which configuration to edit.",
+                    "选择要编辑的配置项。",
+                )),
                 div().w(px(280.)).child(self.choice(
                     cx,
                     "entry",
@@ -723,18 +753,27 @@ impl Workspace {
                     },
                 )),
             };
-            rows.push(sl::row_shell(t, label, None, control));
+            rows.push(sl::row_shell(
+                t,
+                crate::locale::settings_field_label(self.zh(), label),
+                None,
+                control,
+            ));
         }
         let status_text = if let Some(error) = self.session.error.as_ref() {
             (t.danger, error.clone())
         } else if let Some(message) = self.session.message.as_ref() {
             (t.accent, message.clone())
         } else if !idle {
-            (t.muted, "Working...".to_owned())
+            (t.muted, self.tr("Working...", "处理中…").to_owned())
         } else {
             (
                 t.muted,
-                "Changes are written to config.toml when saved.".to_owned(),
+                self.tr(
+                    "Changes are written to config.toml when saved.",
+                    "保存设置时会写入 config.toml。",
+                )
+                .to_owned(),
             )
         };
         let footer = row()
@@ -752,7 +791,7 @@ impl Workspace {
                     .child(status_text.1),
             )
             .child(
-                primary(t, "submit", "Save settings", idle)
+                primary(t, "submit", self.tr("Save settings", "保存设置"), idle)
                     .h(px(32.))
                     .on_click(cx.listener(|v, _, _, cx| v.submit_settings(cx))),
             );

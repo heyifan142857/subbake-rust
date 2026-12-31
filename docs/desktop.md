@@ -395,7 +395,7 @@ A changed target invalidates the pending review. A live profile can incur charge
 
 ## Settings
 
-Open **Settings** with Ctrl+, or the top-left menu. Studio and the CLI share
+Open **Settings** with Ctrl+, or the top-left menu. Under **Interaction**, **Language** switches the interface between English and Simplified Chinese (`language` in desktop preferences, saved immediately). Studio and the CLI share
 the v4 user configuration at `$XDG_CONFIG_HOME/subbake/config.toml` (default
 `~/.config/subbake/config.toml`). A missing user file or one containing only
 desktop preferences allows business settings to come from `subbake.toml` or

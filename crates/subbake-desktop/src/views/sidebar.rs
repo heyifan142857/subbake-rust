@@ -206,7 +206,7 @@ impl Workspace {
                     .flex_1()
                     .min_w_0()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("Translation options"),
+                    .child(self.tr("Translation options", "翻译选项")),
             )
             .child(
                 tool(t, "close-options")
@@ -231,10 +231,15 @@ impl Workspace {
                 column()
                     .p_5()
                     .gap_4()
-                    .child("Could not load settings")
+                    .child(self.tr("Could not load settings", "无法加载设置"))
                     .child(
-                        button(t, "retry", "Reload settings", self.idle())
-                            .on_click(cx.listener(|v, _, _, cx| v.run(Command::Load, cx))),
+                        button(
+                            t,
+                            "retry",
+                            self.tr("Reload settings", "重新加载"),
+                            self.idle(),
+                        )
+                        .on_click(cx.listener(|v, _, _, cx| v.run(Command::Load, cx))),
                     ),
             );
         };
@@ -273,7 +278,8 @@ impl Workspace {
         let opts = &settings.translation;
         let mock = settings.backend.id.eq_ignore_ascii_case("mock");
         let backend_label = if mock {
-            "Backend: Mock translation".into()
+            self.tr("Backend: Mock translation", "后端：Mock 翻译")
+                .into()
         } else {
             format!(
                 "Backend: {} / {}",
@@ -283,7 +289,7 @@ impl Workspace {
         let profile_field = column()
             .flex_none()
             .gap(px(6.))
-            .child(label("Profile"))
+            .child(label(self.tr("Profile", "配置方案")))
             .child(self.choice(
                 cx,
                 "profile",
@@ -313,8 +319,16 @@ impl Workspace {
             .overflow_y_scroll()
             .child(profile_field);
         for (id, name, current) in [
-            ("source", "Source language", &opts.source_language),
-            ("target", "Target language", &opts.target_language),
+            (
+                "source",
+                self.tr("Source language", "源语言"),
+                &opts.source_language,
+            ),
+            (
+                "target",
+                self.tr("Target language", "目标语言"),
+                &opts.target_language,
+            ),
         ] {
             let mut langs: Vec<String> = LANGUAGES.iter().map(|s| s.to_string()).collect();
             if id == "source" {
@@ -364,7 +378,7 @@ impl Workspace {
                         cx.notify();
                     }))
             }));
-        fields = fields.child(group("Translation mode", modes));
+        fields = fields.child(group(self.tr("Translation mode", "翻译模式"), modes));
         let mut toggles = Vec::new();
         if let Some(s) = &self.series {
             let enabled = s.settings.auto_sync;
@@ -375,14 +389,18 @@ impl Workspace {
                     .h(px(36.))
                     .cursor_pointer()
                     .justify_between()
-                    .child(div().text_sm().child("Auto sync queue"))
+                    .child(
+                        div()
+                            .text_sm()
+                            .child(self.tr("Auto sync queue", "自动同步队列")),
+                    )
                     .child(
                         row()
                             .gap_2()
                             .child(div().text_xs().text_color(t.muted).child(if enabled {
-                                "On"
+                                self.tr("On", "开")
                             } else {
-                                "Off"
+                                self.tr("Off", "关")
                             }))
                             .child(switch(t, "sync-season-switch", enabled, self.prefs.motion)),
                     )
@@ -403,14 +421,18 @@ impl Workspace {
                 .h(px(36.))
                 .cursor_pointer()
                 .justify_between()
-                .child(div().text_sm().child("Bilingual output"))
+                .child(
+                    div()
+                        .text_sm()
+                        .child(self.tr("Bilingual output", "双语输出")),
+                )
                 .child(
                     row()
                         .gap_2()
                         .child(div().text_xs().text_color(t.muted).child(if bilingual {
-                            "On"
+                            self.tr("On", "开")
                         } else {
-                            "Off"
+                            self.tr("Off", "关")
                         }))
                         .child(switch(t, "bilingual-switch", bilingual, self.prefs.motion)),
                 )
@@ -431,12 +453,15 @@ impl Workspace {
                     .flex_none()
                     .gap(px(6.))
                     .child(
-                        row().justify_between().child(label("Output file")).child(
-                            button(t, "destination", "Change", self.idle())
-                                .h(px(28.))
-                                .text_xs()
-                                .on_click(cx.listener(|v, _, _, cx| v.pick(true, cx))),
-                        ),
+                        row()
+                            .justify_between()
+                            .child(label(self.tr("Output file", "输出文件")))
+                            .child(
+                                button(t, "destination", self.tr("Change", "更改"), self.idle())
+                                    .h(px(28.))
+                                    .text_xs()
+                                    .on_click(cx.listener(|v, _, _, cx| v.pick(true, cx))),
+                            ),
                     )
                     .child(
                         row()
@@ -471,13 +496,13 @@ impl Workspace {
             .is_some_and(|s| s.backend.id.eq_ignore_ascii_case("mock"));
         let dry = settings.as_ref().is_some_and(|s| s.translation.dry_run);
         let label = if running.is_some() {
-            "Cancel"
+            self.tr("Cancel", "取消")
         } else if dry {
-            "Dry run"
+            self.tr("Dry run", "试运行")
         } else if mock {
-            "Mock translate"
+            self.tr("Mock translate", "Mock 翻译")
         } else {
-            "Translate"
+            self.tr("Translate", "翻译")
         };
         let running_now = running.is_some();
         let accent_bg = t.accent.opacity(if self.menu == Some("translate") {

@@ -365,7 +365,7 @@ impl Workspace {
         button(
             self.theme,
             "reset-appearance",
-            "Reset to defaults",
+            self.tr("Reset to defaults", "恢复默认"),
             self.idle(),
         )
         .h(px(30.))
@@ -489,28 +489,40 @@ impl Workspace {
         );
         let mut material_rows = vec![sl::row_shell(
             t,
-            "Window material",
+            self.tr("Window material", "窗口材质"),
             Some(match p.material {
-                Material::Solid => "Solid bake surfaces. Most legible and uses least GPU work.",
-                Material::Frosted => {
-                    "Blur desktop behind the window. Blur strength itself comes from your compositor."
-                }
-                Material::Transparent => "Plain alpha transparency without window blur.",
+                Material::Solid => self.tr(
+                    "Solid bake surfaces. Most legible and uses least GPU work.",
+                    "纯色背景。最清晰可读，GPU 开销最小。",
+                ),
+                Material::Frosted => self.tr(
+                    "Blur desktop behind the window. Blur strength itself comes from your compositor.",
+                    "模糊窗口背后的桌面，模糊强度由桌面合成器决定。",
+                ),
+                Material::Transparent => self.tr(
+                    "Plain alpha transparency without window blur.",
+                    "纯透明背景，不带窗口模糊。",
+                ),
             }),
             material_control,
         )];
         let opacity_hint = match p.material {
-            Material::Solid => "Solid surfaces are opaque. Dragging switches to Transparent.",
-            Material::Frosted => {
-                "Window background and panel opacity (0%–100%). Text and popovers stay opaque."
-            }
-            Material::Transparent => {
-                "Plain alpha transparency for background and panels (0%–100%)."
-            }
+            Material::Solid => self.tr(
+                "Solid surfaces are opaque. Dragging switches to Transparent.",
+                "纯色背景不透明，拖动滑块会切换到透明材质。",
+            ),
+            Material::Frosted => self.tr(
+                "Window background and panel opacity (0%–100%). Text and popovers stay opaque.",
+                "窗口背景和面板不透明度（0%–100%）。文字与弹窗保持不透明。",
+            ),
+            Material::Transparent => self.tr(
+                "Plain alpha transparency for background and panels (0%–100%).",
+                "背景和面板的透明度（0%–100%）。",
+            ),
         };
         material_rows.push(sl::row_shell(
             t,
-            "Surface opacity",
+            self.tr("Surface opacity", "背景不透明度"),
             Some(opacity_hint),
             self.slider(cx, self.idle()),
         ));
@@ -592,13 +604,20 @@ impl Workspace {
         let groups = vec![
             sl::group(
                 t,
-                "Theme family and variant",
-                Some(crate::themes::family(&p.theme).description),
+                self.tr("Theme family and variant", "主题与明暗模式"),
+                Some(if self.zh() {
+                    "选择配色主题，以及深色、浅色或跟随系统模式。"
+                } else {
+                    crate::themes::family(&p.theme).description
+                }),
                 vec![
                     sl::row_shell(
                         t,
-                        "Appearance mode",
-                        Some("Pick Dark, Light or follow the operating system appearance."),
+                        self.tr("Appearance mode", "明暗模式"),
+                        Some(self.tr(
+                            "Pick Dark, Light or follow the operating system appearance.",
+                            "选择深色、浅色，或跟随系统外观设置。",
+                        )),
                         variant_control,
                     ),
                     div().h(px(6.)),
@@ -607,22 +626,33 @@ impl Workspace {
                     family_row_2,
                 ],
             ),
-            sl::group(t, "Material and window", None, material_rows),
             sl::group(
                 t,
-                "Corners",
+                self.tr("Material and window", "材质与窗口"),
+                None,
+                material_rows,
+            ),
+            sl::group(
+                t,
+                self.tr("Corners", "圆角"),
                 None,
                 vec![
                     sl::row_shell(
                         t,
-                        "Window corners",
-                        Some("Outer window corners; maximized windows stay square."),
+                        self.tr("Window corners", "窗口圆角"),
+                        Some(self.tr(
+                            "Outer window corners; maximized windows stay square.",
+                            "窗口外边缘圆角；最大化时保持直角。",
+                        )),
                         corners,
                     ),
                     sl::row_shell(
                         t,
-                        "Control corners",
-                        Some("Radius for buttons, fields and menus. Default is Subtle (6 px)."),
+                        self.tr("Control corners", "控件圆角"),
+                        Some(self.tr(
+                            "Radius for buttons, fields and menus. Default is Subtle (6 px).",
+                            "按钮、输入框和菜单的圆角半径。默认为适中（6 px）。",
+                        )),
                         ui_radius_control,
                     ),
                 ],
@@ -630,8 +660,11 @@ impl Workspace {
         ];
         sl::page_frame(
             t,
-            "Appearance",
-            "Theme, material and corner shape. Changes apply immediately.",
+            self.tr("Appearance", "外观"),
+            self.tr(
+                "Theme, material and corner shape. Changes apply immediately.",
+                "主题、材质与圆角样式。更改立即生效。",
+            ),
             "appearance-scroll",
             sl::page_groups(t, groups),
             p.page_max_width(),
@@ -852,6 +885,23 @@ impl Workspace {
         use crate::views::settings::layout as sl;
         let t = self.theme;
         let p = &self.prefs;
+        let lang_current = if p.language == "zh" {
+            "简体中文"
+        } else {
+            "English"
+        };
+        let lang_control = sl::segmented(
+            t,
+            "ui-language",
+            vec!["English".into(), "简体中文".into()],
+            lang_current,
+            true,
+            cx,
+            |v, value, cx| {
+                v.prefs.language = if value == "简体中文" { "zh" } else { "en" }.into();
+                v.apply_pref_change(cx);
+            },
+        );
         let pace_label = match p.pace.as_str() {
             "quick" => "Quick",
             "slow" => "Slow",
@@ -922,40 +972,70 @@ impl Workspace {
         let groups = vec![
             sl::group(
                 t,
-                "Motion",
-                Some("System reduce-motion always overrides these settings."),
+                self.tr("Language", "语言"),
+                Some(self.tr(
+                    "Choose the interface display language. Applies immediately and is saved.",
+                    "选择界面显示语言，立即生效并自动保存。",
+                )),
+                vec![sl::row_shell(
+                    t,
+                    self.tr("Language", "语言"),
+                    Some(self.tr(
+                        "English or Simplified Chinese.",
+                        "可选 English（英语）或简体中文。",
+                    )),
+                    lang_control,
+                )],
+            ),
+            sl::group(
+                t,
+                self.tr("Motion", "动效"),
+                Some(self.tr(
+                    "System reduce-motion always overrides these settings.",
+                    "系统“减少动态效果”设置始终优先于此处选项。",
+                )),
                 vec![
                     sl::row_shell(
                         t,
-                        "Animations",
-                        Some("Slide panels and fade in menus."),
+                        self.tr("Animations", "动画效果"),
+                        Some(self.tr(
+                            "Slide panels and fade in menus.",
+                            "面板滑动与菜单淡入动画。",
+                        )),
                         motion_switch,
                     ),
                     sl::row_shell(
                         t,
-                        "Motion pace",
-                        Some(
+                        self.tr("Motion pace", "动效速度"),
+                        Some(self.tr(
                             "Transition duration multipliers: Quick 0.6x, Standard 1x, Slow 1.6x.",
-                        ),
+                            "过渡时长倍率：快速 0.6x，标准 1x，缓慢 1.6x。",
+                        )),
                         pace_control,
                     ),
                 ],
             ),
             sl::group(
                 t,
-                "Layout",
+                self.tr("Layout", "布局"),
                 None,
                 vec![
                     sl::row_shell(
                         t,
-                        "Row density",
-                        Some("Density of buttons, file trees and settings rows."),
+                        self.tr("Row density", "行密度"),
+                        Some(self.tr(
+                            "Density of buttons, file trees and settings rows.",
+                            "按钮、文件树和设置行的紧凑程度。",
+                        )),
                         row_control,
                     ),
                     sl::row_shell(
                         t,
-                        "Settings column width",
-                        Some("Maximum width of settings content on wide windows."),
+                        self.tr("Settings column width", "设置栏宽度"),
+                        Some(self.tr(
+                            "Maximum width of settings content on wide windows.",
+                            "宽窗口下设置内容的最大宽度。",
+                        )),
                         width_control,
                     ),
                 ],
@@ -963,8 +1043,11 @@ impl Workspace {
         ];
         sl::page_frame(
             t,
-            "Interaction",
-            "Motion pace, row density and content width. Changes apply immediately.",
+            self.tr("Interaction", "交互"),
+            self.tr(
+                "Language, motion, row density and layout. Changes apply immediately.",
+                "界面语言、动效、行密度和布局。更改立即生效。",
+            ),
             "interaction-scroll",
             sl::page_groups(t, groups),
             p.page_max_width(),
